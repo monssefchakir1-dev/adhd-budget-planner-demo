@@ -1,0 +1,8 @@
+node_modules
+dist
+.DS_Store
+video 
+.tmp-frames
+*.mov
+*.mp4
+.vercel
