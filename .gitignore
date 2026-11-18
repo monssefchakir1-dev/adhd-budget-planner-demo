@@ -6,3 +6,4 @@ video
 *.mov
 *.mp4
 .vercel
+.env*
