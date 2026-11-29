@@ -1,0 +1,3 @@
+VERCEL_ORG_ID=team_x6OUCeLccVPtw6IQasC2NQj6
+VERCEL_PROJECT_ID=prj_Nw2eiwuNRJ9s5aFYWmHssBNtqaMg
+PROJECT_NAME=adhd-budget-planner-demo

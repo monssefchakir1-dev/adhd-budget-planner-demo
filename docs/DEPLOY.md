@@ -18,3 +18,5 @@ Vercel GitHub App currently only sees `adhd-budget-app` and `wedding-planner-app
 2. Add this repository (or All repositories)
 3. Save
 4. Ask Cursor: Retry Vercel git connect
+
+<!-- git-auto-deploy-check 2026-11-29T17:52Z -->
