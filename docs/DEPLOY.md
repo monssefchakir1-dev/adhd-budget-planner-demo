@@ -20,3 +20,5 @@ Vercel GitHub App currently only sees `adhd-budget-app` and `wedding-planner-app
 4. Ask Cursor: Retry Vercel git connect
 
 <!-- git-auto-deploy-check 2026-11-29T17:52Z -->
+
+<!-- git-only-check 2026-11-29T17:57Z -->
