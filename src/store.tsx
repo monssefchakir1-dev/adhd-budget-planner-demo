@@ -765,7 +765,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
           return {
             ...current,
             night: false,
-            colorway: "clay",
+            colorway: "blush",
             language: "en",
             currency: "USD",
             rollover: false,

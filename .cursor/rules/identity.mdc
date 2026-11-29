@@ -8,7 +8,7 @@ alwaysApply: true
 - Local: `~/AI_Projects/adhd-budget-demo`
 - GitHub: `monssefchakir1-dev/adhd-budget-planner-demo`
 - Vercel: `adhd-budget-planner-demo`
-- URL: https://adhd-budget-planner-demo.vercel.app
+- URL: https://adhd-budget-planner-demo-plum.vercel.app
 - Edition: **Demo** (change limits + Etsy CTA — not Full)
 - Never copy changes into `adhd-budget-app` unless explicitly requested
 - Do not add Full license-gate behavior to Demo unless asked

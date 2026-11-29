@@ -5,8 +5,9 @@ export const DEMO_ETSY_URL =
 /** Free edits in the live demo. Starts at 0/15, locks at 15/15. */
 export const DEMO_MAX_CHANGES = 15;
 
-export const DEMO_STORAGE_KEY = "adhd-budget-planner-demo-v2";
-export const DEMO_USED_KEY = "adhd-budget-planner-demo-used-v2";
+/** Bumped when the demo seed changes so returning visitors see fresh sample data. */
+export const DEMO_STORAGE_KEY = "adhd-budget-planner-demo-v3";
+export const DEMO_USED_KEY = "adhd-budget-planner-demo-used-v3";
 
 export function loadDemoUsed() {
   try {
