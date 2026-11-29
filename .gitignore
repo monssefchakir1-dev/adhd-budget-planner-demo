@@ -13,3 +13,6 @@ video
 license-codes*
 LICENSE-CODES*
 tsconfig.tsbuildinfo
+
+# Local until gh auth has workflow scope
+.github/workflows/
