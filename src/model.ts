@@ -438,38 +438,34 @@ export function seed(): State {
   const paycheckByMonth: Record<string, number> = {};
   const spends: Spend[] = [];
 
-  // Lock paycheck history for the past 5 months + current (small raise mid-window).
-  for (let back = 5; back >= 0; back -= 1) {
-    const when = shiftMonth(y, m, -back);
-    const amount = back >= 3 ? 3725 : paycheck;
-    paycheckByMonth[monthKey(when.year, when.month)] = amount;
-  }
+  // Lock paycheck + recurring payments for every month of this year through today
+  // (small raise mid-year so Yearly review looks lived-in).
+  for (let month = 1; month <= m; month += 1) {
+    const amount = month <= 5 ? 3725 : paycheck;
+    paycheckByMonth[monthKey(y, month)] = amount;
 
-  // Full recurring payments for past months; current month nearly complete (end of month).
-  for (let back = 5; back >= 0; back -= 1) {
-    const when = shiftMonth(y, m, -back);
-    const current = back === 0;
-    const electricPaid = current ? electric : electric + (back % 2 === 0 ? 6 : -4);
+    const current = month === m;
+    const electricPaid = current ? electric : electric + (month % 2 === 0 ? 6 : -4);
     const groceryPaid = current ? 390 : groceries;
     const diningPaid = current ? 120 : dining;
     const shoppingPaid = current ? 65 : shopping;
 
-    payments[payKey(when.year, when.month, "rent")] = rent;
-    payments[payKey(when.year, when.month, "electric")] = Math.max(0, electricPaid);
-    payments[payKey(when.year, when.month, "internet")] = internet;
-    payments[payKey(when.year, when.month, "phone")] = phone;
-    payments[payKey(when.year, when.month, "groceries")] = groceryPaid;
-    payments[payKey(when.year, when.month, "car-insurance")] = carInsurance;
-    payments[payKey(when.year, when.month, "gas")] = gas;
-    payments[payKey(when.year, when.month, "dining")] = diningPaid;
-    payments[payKey(when.year, when.month, "streaming")] = streaming;
-    payments[payKey(when.year, when.month, "shopping")] = shoppingPaid;
-    payments[payKey(when.year, when.month, "emergency")] = emergencyPlan;
-    payments[payKey(when.year, when.month, "vacation")] = current ? 100 : vacationPlan;
+    payments[payKey(y, month, "rent")] = rent;
+    payments[payKey(y, month, "electric")] = Math.max(0, electricPaid);
+    payments[payKey(y, month, "internet")] = internet;
+    payments[payKey(y, month, "phone")] = phone;
+    payments[payKey(y, month, "groceries")] = groceryPaid;
+    payments[payKey(y, month, "car-insurance")] = carInsurance;
+    payments[payKey(y, month, "gas")] = gas;
+    payments[payKey(y, month, "dining")] = diningPaid;
+    payments[payKey(y, month, "streaming")] = streaming;
+    payments[payKey(y, month, "shopping")] = shoppingPaid;
+    payments[payKey(y, month, "emergency")] = emergencyPlan;
+    payments[payKey(y, month, "vacation")] = current ? 100 : vacationPlan;
 
-    debtPaid[payKey(when.year, when.month, "chase-card")] = current ? creditMin + 40 : creditMin + (back === 2 ? 60 : 25);
-    debtPaid[payKey(when.year, when.month, "student-loan")] = studentMin;
-    debtPaid[payKey(when.year, when.month, "auto-loan")] = autoMin;
+    debtPaid[payKey(y, month, "chase-card")] = current ? creditMin + 40 : creditMin + (month === 9 ? 60 : 25);
+    debtPaid[payKey(y, month, "student-loan")] = studentMin;
+    debtPaid[payKey(y, month, "auto-loan")] = autoMin;
   }
 
   // Extra one-off spends across recent months (US stores / everyday life).
@@ -486,21 +482,20 @@ export function seed(): State {
   ];
 
   let spendSeq = 0;
-  for (let back = 4; back >= 0; back -= 1) {
-    const when = shiftMonth(y, m, -back);
+  for (let month = 1; month <= m; month += 1) {
     for (const row of spendSeed) {
-      // Skip a couple of rows in older months so history isn't identical.
-      if (back >= 3 && (row.day === 19 || row.day === 13)) continue;
-      if (back === 0 && row.day > TODAY.day) continue;
-      const wobble = ((back + row.day) % 5) * 0.35;
+      // Skip a couple of rows in quieter months so history isn't identical.
+      if (month <= 3 && (row.day === 19 || row.day === 13)) continue;
+      if (month === m && row.day > TODAY.day) continue;
+      const wobble = ((month + row.day) % 5) * 0.35;
       spends.push({
         id: `spend-${spendSeq++}`,
         name: row.name,
         amount: Math.round((row.amount + wobble) * 100) / 100,
         group: row.group,
-        year: when.year,
-        month: when.month,
-        day: Math.min(row.day, new Date(when.year, when.month, 0).getDate()),
+        year: y,
+        month,
+        day: Math.min(row.day, new Date(y, month, 0).getDate()),
         notes: row.notes,
       });
     }
@@ -549,9 +544,10 @@ export function seed(): State {
 
   return {
     name: "Jessica Ramirez",
-    photo: "",
+    /** Bundled demo avatar (public/demo-avatar.jpg) — same field users fill via Add photo. */
+    photo: "/demo-avatar.jpg",
     night: false,
-    colorway: "clay",
+    colorway: "blush",
     cash: 185,
     paycheck,
     paycheckByMonth,
