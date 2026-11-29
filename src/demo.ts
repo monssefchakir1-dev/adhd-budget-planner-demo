@@ -1,24 +1,25 @@
-/** Paste your Etsy product URL here when ready. Leave empty until then. */
-export const DEMO_ETSY_URL = "";
+/** Etsy product URL for the full planner. */
+export const DEMO_ETSY_URL =
+  "https://www.etsy.com/listing/4620456028/adhd-budget-planner-browser-app-paycheck?ref=listings_manager_grid";
 
-/** Free edits in the live demo before editing locks. */
+/** Free edits in the live demo. Starts at 0/15, locks at 15/15. */
 export const DEMO_MAX_CHANGES = 15;
 
-export const DEMO_STORAGE_KEY = "adhd-budget-demo-v1";
-export const DEMO_TRIES_KEY = "adhd-budget-demo-tries-v1";
+export const DEMO_STORAGE_KEY = "adhd-budget-planner-demo-v2";
+export const DEMO_USED_KEY = "adhd-budget-planner-demo-used-v2";
 
-export function loadDemoChangesLeft() {
+export function loadDemoUsed() {
   try {
-    const raw = localStorage.getItem(DEMO_TRIES_KEY);
-    if (raw == null) return DEMO_MAX_CHANGES;
+    const raw = localStorage.getItem(DEMO_USED_KEY);
+    if (raw == null) return 0;
     const value = Number(raw);
-    if (Number.isNaN(value)) return DEMO_MAX_CHANGES;
+    if (Number.isNaN(value)) return 0;
     return Math.max(0, Math.min(DEMO_MAX_CHANGES, Math.round(value)));
   } catch {
-    return DEMO_MAX_CHANGES;
+    return 0;
   }
 }
 
-export function saveDemoChangesLeft(value: number) {
-  localStorage.setItem(DEMO_TRIES_KEY, String(Math.max(0, value)));
+export function saveDemoUsed(value: number) {
+  localStorage.setItem(DEMO_USED_KEY, String(Math.max(0, Math.min(DEMO_MAX_CHANGES, value))));
 }

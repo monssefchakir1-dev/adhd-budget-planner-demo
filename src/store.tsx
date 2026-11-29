@@ -3,54 +3,68 @@ import {
   DEMO_ETSY_URL,
   DEMO_MAX_CHANGES,
   DEMO_STORAGE_KEY,
-  loadDemoChangesLeft,
-  saveDemoChangesLeft,
+  loadDemoUsed,
+  saveDemoUsed,
 } from "./demo";
 import {
+  isoDate,
+  linkForSaving,
   monthKey,
   payKey,
   paycheckFor,
-  SAVINGS_LINK,
+  readDate,
+  applyTrackedBill,
   seed,
   snapshot,
   TODAY,
+  type AddSavingInput,
   type Colorway,
   type Debt,
   type DebtFocus,
   type Goal,
   type Group,
+  type IncomeSource,
   type State,
+  type TrackBillInput,
 } from "./model";
+import { writeAutoBackup } from "./backup";
+import { sanitizePhoto } from "./photo";
 
 const KEY = DEMO_STORAGE_KEY;
 
 type Store = {
   state: State;
-  changesLeft: number;
+  /** Free demo changes used (0 → 15). Locks at 15/15. */
+  used: number;
+  maxTx: number;
   locked: boolean;
   etsyUrl: string;
-  maxChanges: number;
   setName: (name: string) => void;
+  setPhoto: (photo: string) => void;
   setPaycheck: (amount: number) => void;
   setCash: (amount: number) => void;
   setNight: (night: boolean) => void;
   setColorway: (colorway: Colorway) => void;
   setCurrency: (currency: string) => void;
+  setLanguage: (language: State["language"]) => void;
+  setPaycheckDay: (day: number) => void;
   setStartingBalance: (amount: number) => void;
   setRollover: (rollover: boolean) => void;
   setDebtFocus: (focus: DebtFocus) => void;
   setBrowse: (year: number, month: number) => void;
+  addIncomeSource: (source: Omit<IncomeSource, "id">) => void;
+  updateIncomeSource: (id: string, patch: Partial<Omit<IncomeSource, "id">>) => void;
+  removeIncomeSource: (id: string) => void;
   payBill: (id: string, amount: number) => void;
-  addSpend: (
-    name: string,
-    amount: number,
-    group: Group,
-    when: { year: number; month: number; day: number },
-    notes?: string,
-  ) => void;
+  trackBill: (input: TrackBillInput) => void;
+  addBill: (bill: { name: string; group: Group; plan: number; dueDay: number }) => void;
+  addSpend: (name: string, amount: number, group: Group, when: { year: number; month: number; day: number }, notes?: string) => void;
   updateBill: (id: string, patch: { name?: string; plan?: number; group?: Group; dueDay?: number }) => void;
+  removeBill: (id: string) => void;
   updateSpend: (id: string, patch: { name?: string; amount?: number; group?: Group; year?: number; month?: number; day?: number; notes?: string }) => void;
-  updateSaving: (id: string, patch: { name?: string; amount?: number }) => void;
+  removeSpend: (id: string) => void;
+  updateSaving: (id: string, patch: { name?: string; amount?: number; plan?: number }) => void;
+  addSaving: (input: AddSavingInput) => void;
   payDebt: (id: string, amount: number) => void;
   addDebt: (debt: Omit<Debt, "id">) => void;
   updateDebt: (id: string, patch: Partial<Omit<Debt, "id">>) => void;
@@ -58,6 +72,7 @@ type Store = {
   addGoal: (goal: Omit<Goal, "id">) => void;
   updateGoal: (id: string, patch: Partial<Omit<Goal, "id">>) => void;
   removeGoal: (id: string) => void;
+  clearTab: (tab: string) => void;
   restore: (next: State) => void;
   archiveYear: (label: string) => void;
   reset: () => void;
@@ -84,11 +99,15 @@ function load(): State {
       ? base.debts
       : savedDebts.map((debt, index) => {
           const fallback = base.debts[index] ?? base.debts[0];
+          const raw = debt as Debt & { dueDay?: number };
+          const fromDate = raw.dueDate && readDate(raw.dueDate) ? raw.dueDate : null;
+          const legacyDay = Math.min(31, Math.max(1, Math.round(raw.dueDay ?? 1)));
           return {
             ...fallback,
             ...debt,
             original: debt.original || debt.balance || fallback.original,
             apr: debt.apr ?? fallback.apr,
+            dueDate: fromDate ?? fallback.dueDate ?? isoDate(TODAY.year, TODAY.month, legacyDay),
           };
         });
     next.goals = (saved.goals ?? base.goals)
@@ -98,15 +117,26 @@ function load(): State {
         name: goal.id === "visa-goal" || goal.name.includes("Visa") ? "Pay off the credit card" : goal.name,
         id: goal.id === "visa-goal" ? "credit-goal" : goal.id,
       }))
-      .map((goal) => (goal.id === "credit-goal" ? { ...goal, target: goal.target === 12000 ? 6200 : goal.target } : goal))
-      .filter((goal) => goal.id !== "emergency-goal");
+      .map((goal) => (goal.id === "credit-goal" ? { ...goal, target: goal.target === 12000 ? 6200 : goal.target } : goal));
     next.archives = saved.archives ?? [];
-    next.colorway = saved.colorway ?? "clay";
+    next.photo = sanitizePhoto(typeof saved.photo === "string" ? saved.photo : "");
+    next.colorway = saved.colorway === "blush" || saved.colorway === "sage" || saved.colorway === "lavender" || saved.colorway === "sky" || saved.colorway === "cacao"
+      ? saved.colorway
+      : "clay";
     next.currency = saved.currency ?? "USD";
+    next.language = saved.language === "fr" || saved.language === "es" || saved.language === "de" || saved.language === "ar" ? saved.language : "en";
+    next.paycheckDay = Math.min(31, Math.max(1, Math.round(saved.paycheckDay ?? 1)));
     next.startingBalance = saved.startingBalance ?? 0;
     next.rollover = saved.rollover ?? false;
     next.debtFocus = saved.debtFocus ?? "interest";
     next.paycheckByMonth = saved.paycheckByMonth ?? {};
+    next.incomeSources = (saved.incomeSources ?? []).map((source) => ({
+      id: source.id || crypto.randomUUID(),
+      name: source.name?.trim() || "Income",
+      amount: Math.max(0, Number(source.amount) || 0),
+      date: source.date && readDate(source.date) ? source.date : isoDate(TODAY.year, TODAY.month, TODAY.day),
+      monthly: Boolean(source.monthly),
+    }));
     return next;
   } catch {
     return seed();
@@ -115,58 +145,93 @@ function load(): State {
 
 export function BudgetProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<State>(load);
-  const [changesLeft, setChangesLeft] = useState(loadDemoChangesLeft);
+  const [used, setUsed] = useState(loadDemoUsed);
+  const usedRef = useRef(used);
+  usedRef.current = used;
   const fieldTimers = useRef<Record<string, number>>({});
-  const changesRef = useRef(changesLeft);
-  changesRef.current = changesLeft;
+  const backupTimer = useRef<number | null>(null);
+  const locked = used >= DEMO_MAX_CHANGES;
 
-  useEffect(() => {
-    localStorage.setItem(KEY, JSON.stringify(state));
-  }, [state]);
-
-  const locked = changesLeft <= 0;
-
-  const burnInstant = useCallback(() => {
-    if (changesRef.current <= 0) return false;
-    setChangesLeft((current) => {
-      if (current <= 0) return 0;
-      const next = current - 1;
-      saveDemoChangesLeft(next);
+  const bumpUsed = useCallback(() => {
+    setUsed((current) => {
+      if (current >= DEMO_MAX_CHANGES) return DEMO_MAX_CHANGES;
+      const next = current + 1;
+      saveDemoUsed(next);
       return next;
     });
-    return true;
   }, []);
 
-  const burnField = useCallback((field: string) => {
-    if (changesRef.current <= 0) return false;
+  const bumpField = useCallback((field: string) => {
+    if (usedRef.current >= DEMO_MAX_CHANGES) return false;
     window.clearTimeout(fieldTimers.current[field]);
     fieldTimers.current[field] = window.setTimeout(() => {
-      setChangesLeft((current) => {
-        if (current <= 0) return 0;
-        const next = current - 1;
-        saveDemoChangesLeft(next);
+      setUsed((current) => {
+        if (current >= DEMO_MAX_CHANGES) return DEMO_MAX_CHANGES;
+        const next = current + 1;
+        saveDemoUsed(next);
         return next;
       });
     }, 500);
     return true;
   }, []);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(state));
+    } catch {
+      // Phone photos can blow past the quota — keep the planner, drop the photo.
+      try {
+        const slim = { ...state, photo: "" };
+        localStorage.setItem(KEY, JSON.stringify(slim));
+      } catch {
+        /* ignore hard quota failures */
+      }
+    }
+    if (backupTimer.current) window.clearTimeout(backupTimer.current);
+    backupTimer.current = window.setTimeout(() => {
+      void writeAutoBackup(state);
+    }, 2500);
+    return () => {
+      if (backupTimer.current) window.clearTimeout(backupTimer.current);
+    };
+  }, [state]);
+
+  useEffect(() => {
+    const flush = () => {
+      void writeAutoBackup(state);
+    };
+    const onHide = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", onHide);
+    };
+  }, [state]);
+
   const store: Store = {
     state,
-    changesLeft,
+    used,
+    maxTx: DEMO_MAX_CHANGES,
     locked,
     etsyUrl: DEMO_ETSY_URL,
-    maxChanges: DEMO_MAX_CHANGES,
     setName: (name) => {
-      if (changesRef.current <= 0) return;
-      burnField("name");
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpField("setName");
       setState((current) => ({ ...current, name }));
     },
+    setPhoto: (photo) => {
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpUsed();
+      setState((current) => ({ ...current, photo }));
+    },
     setPaycheck: (paycheck) => {
-      if (changesRef.current <= 0) return;
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpField("setPaycheck");
       setState((current) => {
         if (paycheck === current.paycheck) return current;
-        burnField("paycheck");
         const history = { ...current.paycheckByMonth };
         for (let year = TODAY.year - 2; year <= TODAY.year; year += 1) {
           const lastMonth = year === TODAY.year ? TODAY.month - 1 : 12;
@@ -188,56 +253,109 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       });
     },
     setCash: (cash) => {
-      if (changesRef.current <= 0) return;
-      burnField("cash");
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpField("setCash");
       setState((current) => ({ ...current, cash }));
     },
     setNight: (night) => {
-      if (!burnInstant()) return;
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpUsed();
       setState((current) => ({ ...current, night }));
     },
     setColorway: (colorway) => {
-      if (!burnInstant()) return;
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpUsed();
       setState((current) => ({ ...current, colorway }));
     },
     setCurrency: (currency) => {
-      if (!burnInstant()) return;
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpUsed();
       setState((current) => ({ ...current, currency }));
     },
+    setLanguage: (language) => {
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpUsed();
+      setState((current) => ({ ...current, language }));
+    },
+    setPaycheckDay: (paycheckDay) => {
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpField("setPaycheckDay");
+      setState((current) => ({
+        ...current,
+        paycheckDay: Math.min(31, Math.max(1, Math.round(paycheckDay) || 1)),
+      }));
+    },
     setStartingBalance: (startingBalance) => {
-      if (changesRef.current <= 0) return;
-      burnField("startingBalance");
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpField("setStartingBalance");
       setState((current) => ({ ...current, startingBalance }));
     },
     setRollover: (rollover) => {
-      if (!burnInstant()) return;
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpUsed();
       setState((current) => ({ ...current, rollover }));
     },
     setDebtFocus: (debtFocus) => {
-      if (!burnInstant()) return;
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpUsed();
       setState((current) => ({ ...current, debtFocus }));
     },
     setBrowse: (browseYear, browseMonth) => setState((current) => ({ ...current, browseYear, browseMonth })),
+    addIncomeSource: (source) => {
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpUsed();
+      setState((current) => ({
+        ...current,
+        incomeSources: [
+          ...current.incomeSources,
+          {
+            id: crypto.randomUUID(),
+            name: source.name.trim() || "Income",
+            amount: Math.max(0, source.amount),
+            date: readDate(source.date) ? source.date : isoDate(TODAY.year, TODAY.month, TODAY.day),
+            monthly: Boolean(source.monthly),
+          },
+        ],
+      }));
+    },
+    updateIncomeSource: (id, patch) => {
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      setState((current) => ({
+        ...current,
+        incomeSources: current.incomeSources.map((source) => {
+          if (source.id !== id) return source;
+          const next = { ...source, ...patch };
+          if (patch.name != null) next.name = patch.name.trim() || source.name;
+          if (patch.amount != null && !Number.isNaN(patch.amount)) next.amount = Math.max(0, patch.amount);
+          if (patch.date != null) next.date = readDate(patch.date) ? patch.date : source.date;
+          if (patch.monthly != null) next.monthly = Boolean(patch.monthly);
+          return next;
+        }),
+      }));
+    },
+    removeIncomeSource: (id) => {
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      setState((current) => ({
+        ...current,
+        incomeSources: current.incomeSources.filter((source) => source.id !== id),
+      }));
+    },
     payBill: (id, amount) => {
-      if (changesRef.current <= 0) return;
-      const bill = state.bills.find((item) => item.id === id);
-      if (!bill) return;
-      const key = payKey(TODAY.year, TODAY.month, id);
-      const paid = state.payments[key] ?? 0;
-      const next = Math.min(bill.plan, paid + amount);
-      if (next <= paid) return;
-      if (!burnInstant()) return;
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      let did = false;
       setState((current) => {
-        const currentBill = current.bills.find((item) => item.id === id);
-        if (!currentBill) return current;
-        const currentPaid = current.payments[key] ?? 0;
-        const currentNext = Math.min(currentBill.plan, currentPaid + amount);
-        const added = currentNext - currentPaid;
+        const bill = current.bills.find((item) => item.id === id);
+        if (!bill) return current;
+        const key = payKey(TODAY.year, TODAY.month, id);
+        const paid = current.payments[key] ?? 0;
+        const next = Math.min(bill.plan, paid + amount);
+        const added = next - paid;
         if (added <= 0) return current;
-        const link = currentBill.group === "Savings" ? SAVINGS_LINK[id] : undefined;
+        const link = linkForSaving(bill);
+        did = true;
         return {
           ...current,
-          payments: { ...current.payments, [key]: currentNext },
+          payments: { ...current.payments, [key]: next },
           funds: link
             ? current.funds.map((fund) =>
                 fund.id === link.fundId ? { ...fund, balance: fund.balance + added } : fund,
@@ -250,20 +368,131 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
             : current.goals,
         };
       });
+      if (did) bumpUsed();
     },
-    addSpend: (name, amount, group, when, notes = "") => {
-      if (!burnInstant()) return;
+    trackBill: (input) => {
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      let did = false;
+      setState((current) => {
+        const next = applyTrackedBill(current, input);
+        if (next === current) return current;
+        did = true;
+        return next;
+      });
+      if (did) bumpUsed();
+    },
+    addBill: (bill) => {
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpUsed();
       setState((current) => ({
         ...current,
-        spends: [
-          ...current.spends,
-          { id: crypto.randomUUID(), name, amount, group, year: when.year, month: when.month, day: when.day, notes },
+        bills: [
+          ...current.bills,
+          {
+            id: crypto.randomUUID(),
+            name: bill.name.trim() || "New bill",
+            group: bill.group,
+            plan: Math.max(0, bill.plan),
+            dueDay: Math.min(31, Math.max(1, Math.round(bill.dueDay))),
+          },
         ],
       }));
     },
+    addSaving: (input) => {
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpUsed();
+      setState((current) => {
+        const amountNow = Math.max(0, input.amountNow);
+        const total = Math.max(0, input.total);
+        if (input.existingId) {
+          const bill = current.bills.find((item) => item.id === input.existingId && item.group === "Savings");
+          if (!bill || amountNow <= 0) return current;
+          const link = linkForSaving(bill);
+          const key = payKey(TODAY.year, TODAY.month, bill.id);
+          const already = current.payments[key] ?? 0;
+          const nextPaid = already + amountNow;
+          const nextPlan = Math.max(bill.plan, nextPaid);
+          return {
+            ...current,
+            bills: current.bills.map((item) => (item.id === bill.id ? { ...item, plan: nextPlan } : item)),
+            payments: { ...current.payments, [key]: nextPaid },
+            funds: link
+              ? current.funds.map((fund) =>
+                  fund.id === link.fundId ? { ...fund, balance: fund.balance + amountNow } : fund,
+                )
+              : current.funds,
+            goals: link?.goalId
+              ? current.goals.map((goal) =>
+                  goal.id === link.goalId
+                    ? {
+                        ...goal,
+                        saved: goal.saved + amountNow,
+                        target: total > 0 ? Math.max(total, goal.saved + amountNow) : goal.target,
+                      }
+                    : goal,
+                )
+              : current.goals,
+          };
+        }
+        const label = input.name.trim() || "New saving";
+        const billPlan = Math.max(amountNow, amountNow > 0 ? amountNow : total);
+        const billId = crypto.randomUUID();
+        const fundId = crypto.randomUUID();
+        const asGoal = input.kind === "goal";
+        const goalId = asGoal ? crypto.randomUUID() : undefined;
+        const target = Math.max(total, amountNow, asGoal ? 1 : 0);
+        const key = payKey(TODAY.year, TODAY.month, billId);
+        const paid = Math.min(billPlan, amountNow);
+        return {
+          ...current,
+          bills: [
+            ...current.bills,
+            {
+              id: billId,
+              name: label,
+              group: "Savings" as const,
+              plan: billPlan,
+              dueDay: Math.min(31, Math.max(1, current.paycheckDay || TODAY.day)),
+              fundId,
+              goalId,
+            },
+          ],
+          funds: [...current.funds, { id: fundId, name: label, balance: amountNow }],
+          payments: paid > 0 ? { ...current.payments, [key]: paid } : current.payments,
+          goals: asGoal && goalId
+            ? [
+                ...current.goals,
+                {
+                  id: goalId,
+                  name: label,
+                  target: target || 1,
+                  saved: amountNow,
+                  due: input.due || undefined,
+                  note: "",
+                },
+              ]
+            : current.goals,
+        };
+      });
+    },
+    addSpend: (name, amount, group, when, notes = "") => {
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      let did = false;
+      setState((current) => {
+        did = true;
+        return {
+          ...current,
+          spends: [
+            ...current.spends,
+            { id: crypto.randomUUID(), name, amount, group, year: when.year, month: when.month, day: when.day, notes },
+          ],
+        };
+      });
+      if (did) bumpUsed();
+    },
     updateBill: (id, patch) => {
-      if (changesRef.current <= 0) return;
-      burnField(`bill-${id}-${Object.keys(patch).sort().join("-")}`);
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpField("updateBill");
       setState((current) => {
         const previous = current.bills.find((bill) => bill.id === id);
         const bills = current.bills.map((bill) => {
@@ -274,20 +503,41 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
           return { ...bill, ...patch, name, plan, dueDay };
         });
         const next = bills.find((bill) => bill.id === id);
-        const link = SAVINGS_LINK[id];
+        const link = previous ? linkForSaving(previous) : undefined;
         const staysSavings = next?.group === "Savings" || previous?.group === "Savings";
         if (!link || !next || !staysSavings || patch.name == null) return { ...current, bills };
         return {
           ...current,
           bills,
           funds: current.funds.map((fund) => (fund.id === link.fundId ? { ...fund, name: next.name } : fund)),
-          goals: current.goals.map((goal) => (goal.id === link.goalId ? { ...goal, name: next.name } : goal)),
+          goals: link.goalId
+            ? current.goals.map((goal) => (goal.id === link.goalId ? { ...goal, name: next.name } : goal))
+            : current.goals,
+        };
+      });
+    },
+    removeBill: (id) => {
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpUsed();
+      setState((current) => {
+        const bill = current.bills.find((item) => item.id === id);
+        const payments = { ...current.payments };
+        for (const key of Object.keys(payments)) {
+          if (key.endsWith(`-${id}`)) delete payments[key];
+        }
+        const link = bill ? linkForSaving(bill) : undefined;
+        return {
+          ...current,
+          bills: current.bills.filter((item) => item.id !== id),
+          payments,
+          funds: link ? current.funds.filter((fund) => fund.id !== link.fundId) : current.funds,
+          goals: link?.goalId ? current.goals.filter((goal) => goal.id !== link.goalId) : current.goals,
         };
       });
     },
     updateSpend: (id, patch) => {
-      if (changesRef.current <= 0) return;
-      burnField(`spend-${id}`);
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpField("updateSpend");
       setState((current) => ({
         ...current,
         spends: current.spends.map((spend) => {
@@ -300,82 +550,239 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         }),
       }));
     },
+    removeSpend: (id) => {
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      setState((current) => ({ ...current, spends: current.spends.filter((spend) => spend.id !== id) }));
+    },
     updateSaving: (id, patch) => {
-      if (changesRef.current <= 0) return;
-      burnField(`saving-${id}`);
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
       setState((current) => {
-        const link = SAVINGS_LINK[id];
+        const bill = current.bills.find((item) => item.id === id);
+        const link = bill ? linkForSaving(bill) : undefined;
         const name = patch.name;
         const amount = patch.amount == null || Number.isNaN(patch.amount) ? undefined : Math.max(0, patch.amount);
+        const plan = patch.plan == null || Number.isNaN(patch.plan) ? undefined : Math.max(0, patch.plan);
         return {
           ...current,
-          bills: current.bills.map((bill) => (bill.id === id ? { ...bill, name: name ?? bill.name } : bill)),
-          funds: current.funds.map((fund) =>
-            link && fund.id === link.fundId ? { ...fund, name: name ?? fund.name, balance: amount ?? fund.balance } : fund,
+          bills: current.bills.map((item) =>
+            item.id === id
+              ? { ...item, name: name ?? item.name, plan: plan ?? item.plan }
+              : item,
           ),
-          goals: current.goals.map((goal) =>
-            link?.goalId && goal.id === link.goalId ? { ...goal, name: name ?? goal.name, saved: amount ?? goal.saved } : goal,
-          ),
+          funds: link
+            ? current.funds.map((fund) =>
+                fund.id === link.fundId
+                  ? { ...fund, name: name ?? fund.name, balance: amount ?? fund.balance }
+                  : fund,
+              )
+            : current.funds,
+          goals: link?.goalId
+            ? current.goals.map((goal) =>
+                goal.id === link.goalId
+                  ? { ...goal, name: name ?? goal.name, saved: amount ?? goal.saved }
+                  : goal,
+              )
+            : current.goals,
         };
       });
     },
     payDebt: (id, amount) => {
-      if (!burnInstant()) return;
-      setState((current) => ({
-        ...current,
-        debts: current.debts.map((debt) =>
-          debt.id === id ? { ...debt, balance: Math.max(0, debt.balance - amount) } : debt,
-        ),
-        debtPaid: {
-          ...current.debtPaid,
-          [payKey(TODAY.year, TODAY.month, id)]: (current.debtPaid[payKey(TODAY.year, TODAY.month, id)] ?? 0) + amount,
-        },
-      }));
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      let did = false;
+      setState((current) => {
+        did = true;
+        return {
+          ...current,
+          debts: current.debts.map((debt) =>
+            debt.id === id ? { ...debt, balance: Math.max(0, debt.balance - amount) } : debt,
+          ),
+          debtPaid: {
+            ...current.debtPaid,
+            [payKey(TODAY.year, TODAY.month, id)]: (current.debtPaid[payKey(TODAY.year, TODAY.month, id)] ?? 0) + amount,
+          },
+        };
+      });
+      if (did) bumpUsed();
     },
     addDebt: (debt) => {
-      if (!burnInstant()) return;
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpUsed();
       setState((current) => ({
         ...current,
         debts: [...current.debts, { ...debt, id: crypto.randomUUID(), original: debt.original || debt.balance }],
       }));
     },
     updateDebt: (id, patch) => {
-      if (changesRef.current <= 0) return;
-      burnField(`debt-${id}`);
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpField("updateDebt");
       setState((current) => ({
         ...current,
-        debts: current.debts.map((debt) => (debt.id === id ? { ...debt, ...patch } : debt)),
+        debts: current.debts.map((debt) => {
+          if (debt.id !== id) return debt;
+          const next = { ...debt, ...patch };
+          if (patch.dueDate != null) {
+            const when = readDate(patch.dueDate);
+            next.dueDate = when ? isoDate(when.year, when.month, when.day) : debt.dueDate;
+          }
+          if (patch.balance != null && !Number.isNaN(patch.balance)) next.balance = Math.max(0, patch.balance);
+          if (patch.minimum != null && !Number.isNaN(patch.minimum)) next.minimum = Math.max(0, patch.minimum);
+          if (patch.apr != null && !Number.isNaN(patch.apr)) next.apr = Math.max(0, patch.apr);
+          return next;
+        }),
       }));
     },
     removeDebt: (id) => {
-      if (!burnInstant()) return;
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpUsed();
       setState((current) => ({ ...current, debts: current.debts.filter((debt) => debt.id !== id) }));
     },
     addGoal: (goal) => {
-      if (!burnInstant()) return;
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpUsed();
       setState((current) => ({
         ...current,
         goals: [...current.goals, { ...goal, id: crypto.randomUUID(), note: goal.note ?? "" }],
       }));
     },
     updateGoal: (id, patch) => {
-      if (changesRef.current <= 0) return;
-      burnField(`goal-${id}`);
-      setState((current) => ({
-        ...current,
-        goals: current.goals.map((goal) => (goal.id === id ? { ...goal, ...patch } : goal)),
-      }));
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpField("updateGoal");
+      setState((current) => {
+        const goals = current.goals.map((goal) => (goal.id === id ? { ...goal, ...patch } : goal));
+        const linked = current.bills.find((bill) => bill.goalId === id || linkForSaving(bill)?.goalId === id);
+        const link = linked ? linkForSaving(linked) : undefined;
+        if (!link) return { ...current, goals };
+        const nextGoal = goals.find((goal) => goal.id === id);
+        return {
+          ...current,
+          goals,
+          bills: patch.name
+            ? current.bills.map((bill) => (bill.id === linked?.id ? { ...bill, name: patch.name! } : bill))
+            : current.bills,
+          funds: current.funds.map((fund) =>
+            fund.id === link.fundId
+              ? {
+                  ...fund,
+                  name: nextGoal?.name ?? patch.name ?? fund.name,
+                  balance: patch.saved == null || Number.isNaN(patch.saved) ? fund.balance : Math.max(0, patch.saved),
+                }
+              : fund,
+          ),
+        };
+      });
     },
     removeGoal: (id) => {
-      if (!burnInstant()) return;
-      setState((current) => ({ ...current, goals: current.goals.filter((goal) => goal.id !== id) }));
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpUsed();
+      setState((current) => ({
+        ...current,
+        goals: current.goals.filter((goal) => goal.id !== id),
+        bills: current.bills.map((bill) => (bill.goalId === id ? { ...bill, goalId: undefined } : bill)),
+      }));
+    },
+    clearTab: (tab) => {
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpUsed();
+      setState((current) => {
+        if (tab === "Goals") {
+          const linkedGoalIds = new Set(
+            current.bills
+              .map((bill) => linkForSaving(bill)?.goalId)
+              .filter((id): id is string => Boolean(id)),
+          );
+          return {
+            ...current,
+            goals: current.goals.filter((goal) => linkedGoalIds.has(goal.id)),
+          };
+        }
+        if (tab === "Savings") {
+          const savings = current.bills.filter((bill) => bill.group === "Savings");
+          const fundIds = new Set(
+            savings.map((bill) => linkForSaving(bill)?.fundId).filter((id): id is string => Boolean(id)),
+          );
+          const goalIds = new Set(
+            savings.map((bill) => linkForSaving(bill)?.goalId).filter((id): id is string => Boolean(id)),
+          );
+          const payments = { ...current.payments };
+          for (const bill of savings) {
+            for (const key of Object.keys(payments)) {
+              if (key.endsWith(`-${bill.id}`)) delete payments[key];
+            }
+          }
+          return {
+            ...current,
+            bills: current.bills.filter((bill) => bill.group !== "Savings"),
+            funds: current.funds.filter((fund) => !fundIds.has(fund.id)),
+            goals: current.goals.filter((goal) => !goalIds.has(goal.id)),
+            payments,
+          };
+        }
+        if (tab === "Debt") {
+          return { ...current, debts: [], debtPaid: {} };
+        }
+        if (tab === "Envelopes") {
+          const envelopeIds = new Set(
+            current.bills.filter((bill) => bill.group === "Needs" || bill.group === "Wants").map((bill) => bill.id),
+          );
+          const payments = { ...current.payments };
+          for (const id of envelopeIds) {
+            for (const key of Object.keys(payments)) {
+              if (key.endsWith(`-${id}`)) delete payments[key];
+            }
+          }
+          return {
+            ...current,
+            bills: current.bills.filter((bill) => bill.group === "Savings"),
+            spends: current.spends.filter((spend) => spend.group === "Savings"),
+            payments,
+          };
+        }
+        if (tab === "Setup") {
+          return {
+            ...current,
+            name: "",
+            photo: "",
+            cash: 0,
+            paycheck: 0,
+            paycheckByMonth: {},
+            paycheckDay: 1,
+            startingBalance: 0,
+            incomeSources: [],
+          };
+        }
+        if (tab === "Transaction log" || tab === "Today" || tab === "Home" || tab === "Calendar") {
+          return {
+            ...current,
+            spends: [],
+            payments: {},
+            debtPaid: {},
+          };
+        }
+        if (tab === "Yearly review") {
+          return { ...current, archives: [] };
+        }
+        if (tab === "Settings") {
+          return {
+            ...current,
+            night: false,
+            colorway: "clay",
+            language: "en",
+            currency: "USD",
+            rollover: false,
+            debtFocus: "interest",
+          };
+        }
+        return current;
+      });
     },
     restore: (next) => {
-      if (!burnInstant()) return;
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpUsed();
       setState({ ...seed(), ...next });
     },
     archiveYear: (label) => {
-      if (!burnInstant()) return;
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpUsed();
       setState((current) => {
         const year = current.browseYear;
         const months = Array.from({ length: 12 }, (_, index) => snapshot(current, year, index + 1));
@@ -398,7 +805,8 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       });
     },
     reset: () => {
-      if (!burnInstant()) return;
+      if (usedRef.current >= DEMO_MAX_CHANGES) return;
+      bumpUsed();
       setState(seed());
     },
   };

@@ -1,7 +1,7 @@
 {
-  "name": "Budget Demo",
-  "short_name": "Budget Demo",
-  "description": "Live demo of a calm ADHD-friendly budget planner for PC and tablet.",
+  "name": "Budget",
+  "short_name": "Budget",
+  "description": "A calm ADHD-friendly budget planner for PC and tablet.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

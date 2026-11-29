@@ -1,4 +1,4 @@
-const CACHE = "budget-demo-offline-v1";
+const CACHE = "budget-planner-demo-v4";
 const PRECACHE = ["/", "/index.html", "/manifest.webmanifest", "/pwa-192.png", "/pwa-512.png"];
 
 self.addEventListener("install", (event) => {

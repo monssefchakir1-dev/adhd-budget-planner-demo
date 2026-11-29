@@ -1,5 +1,5 @@
 export type Group = "Needs" | "Wants" | "Savings";
-export type Colorway = "clay" | "blush" | "sage" | "lavender" | "sky";
+export type Colorway = "clay" | "blush" | "sage" | "lavender" | "sky" | "cacao";
 export type DebtFocus = "interest" | "balance";
 export type GoalStatus = "Not started" | "In progress" | "Done";
 
@@ -9,6 +9,10 @@ export type Bill = {
   group: Group;
   dueDay: number;
   plan: number;
+  /** Linked cash fund for Savings bills. */
+  fundId?: string;
+  /** When set, this saving is also a Goal and stays in sync. */
+  goalId?: string;
 };
 
 export type Debt = {
@@ -18,6 +22,8 @@ export type Debt = {
   original: number;
   minimum: number;
   apr: number;
+  /** Next payment due date as YYYY-MM-DD. */
+  dueDate: string;
 };
 
 export type Fund = {
@@ -55,8 +61,21 @@ export type Archive = {
   out: number;
 };
 
+/** Extra money beyond the main paycheck (2nd job, aid, bonus, alimony…). */
+export type IncomeSource = {
+  id: string;
+  name: string;
+  amount: number;
+  /** YYYY-MM-DD when this money lands (or the usual day if monthly). */
+  date: string;
+  /** If true, amount is added every calendar month. */
+  monthly: boolean;
+};
+
 export type State = {
   name: string;
+  /** Profile photo as a data URL (optional). */
+  photo: string;
   night: boolean;
   colorway: Colorway;
   cash: number;
@@ -64,9 +83,15 @@ export type State = {
   /** Locked paycheck per calendar month (`year-month`). Past months keep their amount when Setup paycheck changes. */
   paycheckByMonth: Record<string, number>;
   currency: string;
+  /** UI language: en | fr | es | ar */
+  language: "en" | "fr" | "es" | "de" | "ar";
+  /** Day of month the paycheck usually arrives (1–31). */
+  paycheckDay: number;
   startingBalance: number;
   rollover: boolean;
   debtFocus: DebtFocus;
+  /** Other money sources synced into the monthly pot. */
+  incomeSources: IncomeSource[];
   bills: Bill[];
   debts: Debt[];
   funds: Fund[];
@@ -79,19 +104,75 @@ export type State = {
   browseMonth: number;
 };
 
-export const TODAY = { year: 2026, month: 9, day: 15 };
+/** Client's local calendar date (device timezone). Updates each time it's read. */
+function readLocalToday() {
+  const now = new Date();
+  return {
+    year: now.getFullYear(),
+    month: now.getMonth() + 1,
+    day: now.getDate(),
+  };
+}
 
+export const TODAY = {
+  get year() {
+    return readLocalToday().year;
+  },
+  get month() {
+    return readLocalToday().month;
+  },
+  get day() {
+    return readLocalToday().day;
+  },
+};
+
+/** Legacy seed ids → fund/goal. Prefer bill.fundId / bill.goalId for new savings. */
 export const SAVINGS_LINK: Record<string, { fundId: string; goalId?: string }> = {
   vacation: { fundId: "vacation-fund", goalId: "vacation-goal" },
   emergency: { fundId: "emergency-fund" },
 };
 
+export function linkForSaving(bill: Pick<Bill, "id" | "group" | "fundId" | "goalId">) {
+  if (bill.group !== "Savings") return undefined;
+  if (bill.fundId) return { fundId: bill.fundId, goalId: bill.goalId };
+  return SAVINGS_LINK[bill.id];
+}
+
+export type AddSavingInput = {
+  name: string;
+  /** Overall target (goal total, or savings target). */
+  total: number;
+  /** Amount put aside now from this paycheck. */
+  amountNow: number;
+  kind: "saving" | "goal";
+  /** Final date YYYY-MM-DD (kind === "goal"). */
+  due?: string;
+  /** When set, add to this existing saving instead of creating a new one. */
+  existingId?: string;
+};
+
 export const COLORWAYS: { id: Colorway; label: string; accent: string }[] = [
-  { id: "clay", label: "Clay", accent: "#7c3a2b" },
-  { id: "blush", label: "Blush", accent: "#c46b7b" },
-  { id: "sage", label: "Sage", accent: "#6a8f6b" },
-  { id: "lavender", label: "Lavender", accent: "#7a6ea8" },
-  { id: "sky", label: "Sky", accent: "#5b87a8" },
+  { id: "clay", label: "Blush", accent: "#a52a54" },
+  { id: "blush", label: "Coral", accent: "#d4788a" },
+  { id: "sage", label: "Sage", accent: "#5f7a5a" },
+  { id: "lavender", label: "Lavender", accent: "#7b6b9e" },
+  { id: "sky", label: "Sky", accent: "#4a7c9b" },
+  { id: "cacao", label: "Cacao", accent: "#6b4e3d" },
+];
+
+export const CURRENCIES: { code: string; label: string }[] = [
+  { code: "USD", label: "USA — US Dollar (USD)" },
+  { code: "GBP", label: "UK — British Pound (GBP)" },
+  { code: "CAD", label: "Canada — Canadian Dollar (CAD)" },
+  { code: "AUD", label: "Australia — Australian Dollar (AUD)" },
+  { code: "EUR", label: "Eurozone — Euro (EUR)" },
+  { code: "CHF", label: "Switzerland — Franc (CHF)" },
+  { code: "JPY", label: "Japan — Yen (JPY)" },
+  { code: "CNY", label: "China — Yuan (CNY)" },
+  { code: "MAD", label: "Morocco — Dirham (MAD)" },
+  { code: "SAR", label: "Saudi Arabia — Riyal (SAR)" },
+  { code: "AED", label: "UAE — Dirham (AED)" },
+  { code: "QAR", label: "Qatar — Riyal (QAR)" },
 ];
 
 export const MONTHS = [
@@ -115,6 +196,96 @@ export function payKey(year: number, month: number, id: string) {
   return `${year}-${month}-${id}`;
 }
 
+export type TrackBillInput = {
+  name: string;
+  destination: "envelopes" | "debt";
+  envelopeGroup: "Needs" | "Wants";
+  /** Amount paid now. */
+  paid: number;
+  /** Full bill total. When paid in full, same as paid. */
+  plan: number;
+  dueDay: number;
+  dueDate: string;
+};
+
+/** Create or match a bill/debt from Track spending, then sync payment + remaining. */
+export function applyTrackedBill(state: State, input: TrackBillInput): State {
+  const label = input.name.trim() || "New bill";
+  const paidNow = Math.max(0, input.paid);
+  const plan = Math.max(paidNow, input.plan);
+  if (plan <= 0 && paidNow <= 0) return state;
+
+  if (input.destination === "debt") {
+    const existing = state.debts.find((debt) => debt.name.trim().toLowerCase() === label.toLowerCase());
+    const left = Math.max(0, plan - paidNow);
+    if (existing) {
+      const key = payKey(TODAY.year, TODAY.month, existing.id);
+      const already = state.debtPaid[key] ?? 0;
+      return {
+        ...state,
+        debts: state.debts.map((debt) =>
+          debt.id === existing.id
+            ? {
+                ...debt,
+                balance: Math.max(left, Math.max(0, debt.balance - paidNow)),
+                minimum: Math.max(debt.minimum, plan),
+                original: Math.max(debt.original, plan),
+                dueDate: input.dueDate || debt.dueDate,
+              }
+            : debt,
+        ),
+        debtPaid: { ...state.debtPaid, [key]: already + paidNow },
+      };
+    }
+    const id = crypto.randomUUID();
+    const key = payKey(TODAY.year, TODAY.month, id);
+    return {
+      ...state,
+      debts: [
+        ...state.debts,
+        {
+          id,
+          name: label,
+          balance: left,
+          original: plan,
+          minimum: plan,
+          apr: 0,
+          dueDate: input.dueDate,
+        },
+      ],
+      debtPaid: { ...state.debtPaid, [key]: paidNow },
+    };
+  }
+
+  const group = input.envelopeGroup;
+  const existing = state.bills.find(
+    (bill) => bill.group === group && bill.name.trim().toLowerCase() === label.toLowerCase(),
+  );
+  if (existing) {
+    const key = payKey(TODAY.year, TODAY.month, existing.id);
+    const already = state.payments[key] ?? 0;
+    const nextPaid = already + paidNow;
+    const nextPlan = Math.max(existing.plan, plan, nextPaid);
+    return {
+      ...state,
+      bills: state.bills.map((bill) =>
+        bill.id === existing.id ? { ...bill, plan: nextPlan, dueDay: input.dueDay } : bill,
+      ),
+      payments: { ...state.payments, [key]: nextPaid },
+    };
+  }
+  const id = crypto.randomUUID();
+  const key = payKey(TODAY.year, TODAY.month, id);
+  return {
+    ...state,
+    bills: [
+      ...state.bills,
+      { id, name: label, group, plan, dueDay: input.dueDay },
+    ],
+    payments: { ...state.payments, [key]: paidNow },
+  };
+}
+
 export function monthKey(year: number, month: number) {
   return `${year}-${month}`;
 }
@@ -123,6 +294,34 @@ export function monthKey(year: number, month: number) {
 export function paycheckFor(state: State, year: number, month: number) {
   const locked = state.paycheckByMonth[monthKey(year, month)];
   return locked == null ? state.paycheck : locked;
+}
+
+/** Recurring + dated income for a month (paycheck + other sources). */
+export function monthlyIncomeFor(state: State, year: number, month: number) {
+  return paycheckFor(state, year, month) + extraIncomeFor(state, year, month);
+}
+
+/** Extra income sources that land in this calendar month. */
+export function incomeSourcesFor(state: State, year: number, month: number) {
+  return (state.incomeSources ?? []).filter((source) => {
+    if (source.amount <= 0) return false;
+    if (source.monthly) return true;
+    const when = readDate(source.date);
+    return when != null && when.year === year && when.month === month;
+  });
+}
+
+export function extraIncomeFor(state: State, year: number, month: number) {
+  return incomeSourcesFor(state, year, month).reduce((sum, source) => sum + Math.max(0, source.amount), 0);
+}
+
+/** Full pot for a month: paycheck + extras (+ cash & starting balance this month). */
+export function potFor(state: State, year: number, month: number) {
+  let total = paycheckFor(state, year, month) + extraIncomeFor(state, year, month);
+  if (year === TODAY.year && month === TODAY.month) {
+    total += state.cash + state.startingBalance;
+  }
+  return total;
 }
 
 export function isoDate(year: number, month: number, day: number) {
@@ -144,6 +343,25 @@ export function daysFromToday(year: number, month: number, day: number) {
   const start = new Date(TODAY.year, TODAY.month - 1, TODAY.day);
   const end = new Date(year, month - 1, day);
   return Math.round((end.getTime() - start.getTime()) / 86400000);
+}
+
+/** Resolve a debt's stored due date, with a safe fallback. */
+export function debtDueWhen(debt: Pick<Debt, "dueDate"> | { dueDate?: string; dueDay?: number }) {
+  const parsed = debt.dueDate ? readDate(debt.dueDate) : null;
+  if (parsed) return parsed;
+  const legacy = "dueDay" in debt && typeof debt.dueDay === "number" ? debt.dueDay : TODAY.day;
+  const day = Math.min(31, Math.max(1, Math.round(legacy || 1)));
+  return { year: TODAY.year, month: TODAY.month, day };
+}
+
+export function formatDueDate(value: string) {
+  const when = readDate(value);
+  if (!when) return value;
+  return new Date(when.year, when.month - 1, when.day).toLocaleDateString("en-US", {
+    month: "numeric",
+    day: "numeric",
+    year: "numeric",
+  });
 }
 
 let displayCurrency = "USD";
@@ -184,64 +402,34 @@ export function averageApr(debts: Debt[]) {
 }
 
 export function seed(): State {
+  const y = TODAY.year;
+  const m = TODAY.month;
+
   return {
-    name: "Olivia",
+    name: "",
+    photo: "",
     night: false,
     colorway: "clay",
-    cash: 240,
-    paycheck: 4000,
+    cash: 0,
+    paycheck: 0,
     paycheckByMonth: {},
     currency: "USD",
+    language: "en",
+    paycheckDay: 1,
     startingBalance: 0,
     rollover: false,
     debtFocus: "interest",
-    bills: [
-      { id: "rent", name: "Rent", group: "Needs", dueDay: 1, plan: 1400 },
-      { id: "electric", name: "Electric", group: "Needs", dueDay: 18, plan: 128 },
-      { id: "internet", name: "Internet", group: "Needs", dueDay: 22, plan: 40 },
-      { id: "dining", name: "Dining", group: "Wants", dueDay: 20, plan: 120 },
-      { id: "vacation", name: "Vacation", group: "Savings", dueDay: 16, plan: 200 },
-      { id: "emergency", name: "Emergency fund", group: "Savings", dueDay: 16, plan: 300 },
-    ],
-    debts: [
-      { id: "credit", name: "Credit card", balance: 6200, original: 8500, minimum: 155, apr: 22.9 },
-      { id: "auto", name: "Auto loan", balance: 18900, original: 27500, minimum: 385, apr: 6.9 },
-      { id: "mortgage", name: "Home mortgage", balance: 248000, original: 320000, minimum: 1685, apr: 6.5 },
-    ],
-    funds: [
-      { id: "emergency-fund", name: "Emergency fund", balance: 8600 },
-      { id: "vacation-fund", name: "Vacation", balance: 400 },
-    ],
-    goals: [
-      {
-        id: "vacation-goal",
-        name: "Vacation",
-        target: 2000,
-        saved: 400,
-        due: "2027-06-01",
-        note: "Flights can wait. Keep putting money aside.",
-      },
-      {
-        id: "credit-goal",
-        name: "Pay off the credit card",
-        target: 6200,
-        saved: 2300,
-        due: "2026-12-31",
-        note: "Adding a little extra on top of the minimum.",
-      },
-    ],
-    payments: {
-      [payKey(2026, 9, "rent")]: 1400,
-      [payKey(2026, 9, "electric")]: 50,
-      [payKey(2026, 9, "dining")]: 80,
-      [payKey(2026, 9, "vacation")]: 50,
-      [payKey(2026, 9, "emergency")]: 300,
-    },
+    incomeSources: [],
+    bills: [],
+    debts: [],
+    funds: [],
+    goals: [],
+    payments: {},
     debtPaid: {},
     spends: [],
     archives: [],
-    browseYear: 2026,
-    browseMonth: 9,
+    browseYear: y,
+    browseMonth: m,
   };
 }
 
@@ -260,8 +448,11 @@ export type Snapshot = {
 };
 
 function monthIncome(state: State, year: number, month: number, withRollover: boolean) {
-  let income = paycheckFor(state, year, month);
-  if (month === 1) income += state.startingBalance;
+  let income = paycheckFor(state, year, month) + extraIncomeFor(state, year, month);
+  // Cash + starting balance (±) shape this month's pot: paycheck 3000 + cash 500 + (-1000) = 2500.
+  if (year === TODAY.year && month === TODAY.month) {
+    income += state.cash + state.startingBalance;
+  }
   if (withRollover && state.rollover) {
     const prevYear = month === 1 ? year - 1 : year;
     const prevMonth = month === 1 ? 12 : month - 1;
@@ -280,19 +471,25 @@ function snapshotCore(state: State, year: number, month: number, withRollover: b
   const savingsPlan = savings.reduce((sum, bill) => sum + bill.plan, 0);
   const savingsPaid = savings.reduce((sum, bill) => sum + Math.min(bill.plan, paid(bill.id)), 0);
   const leftToSave = Math.max(0, savingsPlan - savingsPaid);
+  const billsPaid = state.bills.reduce((sum, bill) => sum + Math.min(bill.plan, paid(bill.id)), 0);
+  const billsLeft = state.bills.reduce((sum, bill) => sum + Math.max(0, bill.plan - paid(bill.id)), 0);
+  const debtPaidTotal = state.debts.reduce(
+    (sum, debt) => sum + (state.debtPaid[payKey(year, month, debt.id)] ?? 0),
+    0,
+  );
+  const debtLeft = state.debts.reduce(
+    (sum, debt) => sum + Math.max(0, debt.minimum - (state.debtPaid[payKey(year, month, debt.id)] ?? 0)),
+    0,
+  );
   const extra = state.spends
     .filter((spend) => spend.year === year && spend.month === month)
     .reduce((sum, spend) => sum + spend.amount, 0);
   const income = monthIncome(state, year, month, withRollover);
-  const safe = income - needsLeft - savingsPlan - extra;
-  const needsWantsPaid = state.bills
-    .filter((bill) => bill.group !== "Savings")
-    .reduce((sum, bill) => sum + Math.min(bill.plan, paid(bill.id)), 0);
-  const paidSoFar = needsWantsPaid + extra;
-  const dueThisMonth = state.debts.reduce(
-    (sum, debt) => sum + Math.max(0, debt.minimum - (state.debtPaid[payKey(year, month, debt.id)] ?? 0)),
-    0,
-  );
+  // Paycheck pot: already paid out + still obligated + extras → what's left is safe.
+  const paidOut = billsPaid + debtPaidTotal + extra;
+  const dueThisMonth = billsLeft + debtLeft;
+  const safe = income - paidOut - dueThisMonth;
+  const paidSoFar = paidOut;
   const assets = state.funds.reduce((sum, fund) => sum + fund.balance, 0);
   const liabilities = state.debts.reduce((sum, debt) => sum + debt.balance, 0);
   let score: Snapshot["score"] = "B";
@@ -305,6 +502,8 @@ export function snapshot(state: State, year: number, month: number): Snapshot {
   return snapshotCore(state, year, month, true);
 }
 
+export type Urgency = "overdue" | "soon" | "later";
+
 export type Upcoming = {
   id: string;
   name: string;
@@ -314,57 +513,100 @@ export type Upcoming = {
   plan: number;
   paid: number;
   left: number;
-  soon: boolean;
-  kind: "bill" | "spend";
+  urgency: Urgency;
+  kind: "bill" | "spend" | "debt";
 };
 
+/** Hours left until end of the due day on the person's device clock. */
+function hoursUntilDue(year: number, month: number, day: number) {
+  const now = new Date();
+  const dueEnd = new Date(year, month - 1, day, 23, 59, 59, 999);
+  return (dueEnd.getTime() - now.getTime()) / 3_600_000;
+}
+
+/** Overdue · Due soon if under 36h · Later from 36h up to ~2 weeks. */
+function urgencyFromHours(hoursLeft: number): Urgency | null {
+  if (hoursLeft < 0) return "overdue";
+  if (hoursLeft < 36) return "soon";
+  if (hoursLeft <= 14 * 24) return "later";
+  return null;
+}
+
+/** Cap the list: overdue 2 · due soon 3 · later 2 (most imminent first). */
+function takeByUrgency(rows: Upcoming[]): Upcoming[] {
+  const bySoonest = (a: Upcoming, b: Upcoming) =>
+    hoursUntilDue(a.year, a.month, a.dueDay) - hoursUntilDue(b.year, b.month, b.dueDay) || a.name.localeCompare(b.name);
+  const overdue = rows.filter((row) => row.urgency === "overdue").sort(bySoonest).slice(0, 2);
+  const soon = rows.filter((row) => row.urgency === "soon").sort(bySoonest).slice(0, 3);
+  const later = rows.filter((row) => row.urgency === "later").sort(bySoonest).slice(0, 2);
+  return [...overdue, ...soon, ...later].sort(bySoonest);
+}
+
 export function comingUp(state: State): Upcoming[] {
-  const { year, month, day } = TODAY;
-  const bills = state.bills
-    .filter((bill) => bill.group === "Needs" || bill.group === "Wants")
-    .map((bill) => {
-      const paid = state.payments[payKey(year, month, bill.id)] ?? 0;
-      const left = Math.max(0, bill.plan - paid);
-      const distance = bill.dueDay - day;
-      return {
-        id: bill.id,
-        name: bill.name,
-        year,
-        month,
-        dueDay: bill.dueDay,
-        plan: bill.plan,
-        paid,
-        left,
-        soon: distance <= 3,
-        kind: "bill" as const,
-      };
-    })
-    .filter((bill) => bill.left > 0);
-  const spends = state.spends
-    .filter((spend) => spend.group === "Needs" || spend.group === "Wants")
-    .filter((spend) => {
-      const distance = daysFromToday(spend.year, spend.month, spend.day);
-      const thisMonth = spend.year === year && spend.month === month;
-      return distance >= 0 && (thisMonth || distance <= 3);
-    })
-    .map((spend) => {
-      const distance = daysFromToday(spend.year, spend.month, spend.day);
-      return {
-        id: spend.id,
-        name: spend.name,
-        year: spend.year,
-        month: spend.month,
-        dueDay: spend.day,
-        plan: spend.amount,
-        paid: 0,
-        left: spend.amount,
-        soon: distance <= 3,
-        kind: "spend" as const,
-      };
+  const { year, month } = TODAY;
+  const bills: Upcoming[] = [];
+  for (const bill of state.bills) {
+    if (bill.group !== "Needs" && bill.group !== "Wants") continue;
+    const paid = state.payments[payKey(year, month, bill.id)] ?? 0;
+    const left = Math.max(0, bill.plan - paid);
+    const urgency = urgencyFromHours(hoursUntilDue(year, month, bill.dueDay));
+    if (!urgency || bill.plan <= 0 || left <= 0) continue;
+    bills.push({
+      id: bill.id,
+      name: bill.name,
+      year,
+      month,
+      dueDay: bill.dueDay,
+      plan: bill.plan,
+      paid,
+      left,
+      urgency,
+      kind: "bill",
     });
-  return [...bills, ...spends].sort(
-    (a, b) => daysFromToday(a.year, a.month, a.dueDay) - daysFromToday(b.year, b.month, b.dueDay) || a.name.localeCompare(b.name),
-  );
+  }
+  const debts: Upcoming[] = [];
+  for (const debt of state.debts) {
+    const paid = state.debtPaid[payKey(year, month, debt.id)] ?? 0;
+    const plan = Math.max(debt.minimum, paid);
+    const left = Math.max(0, plan - paid);
+    if (left <= 0 || plan <= 0) continue;
+    const when = debtDueWhen(debt);
+    const urgency = urgencyFromHours(hoursUntilDue(when.year, when.month, when.day));
+    if (!urgency) continue;
+    debts.push({
+      id: debt.id,
+      name: debt.name,
+      year: when.year,
+      month: when.month,
+      dueDay: when.day,
+      plan,
+      paid,
+      left,
+      urgency,
+      kind: "debt",
+    });
+  }
+  // Past spends belong in the log — only surface upcoming ones here.
+  const spends: Upcoming[] = [];
+  for (const spend of state.spends) {
+    if (spend.group !== "Needs" && spend.group !== "Wants") continue;
+    const hoursLeft = hoursUntilDue(spend.year, spend.month, spend.day);
+    const urgency = urgencyFromHours(hoursLeft);
+    if (!urgency || hoursLeft < 0) continue;
+    spends.push({
+      id: spend.id,
+      name: spend.name,
+      year: spend.year,
+      month: spend.month,
+      dueDay: spend.day,
+      plan: spend.amount,
+      paid: 0,
+      left: spend.amount,
+      urgency,
+      kind: "spend",
+    });
+  }
+  return takeByUrgency([...bills, ...debts, ...spends]);
 }
 
 export type LogRow = {
@@ -377,6 +619,12 @@ export type LogRow = {
   amount: number;
   notes: string;
 };
+
+export function chartTransactionRows(state: State, year: number, month: number): LogRow[] {
+  return transactionLog(state, year, month).filter(
+    (row) => row.group === "Needs" || row.group === "Wants" || row.group === "Debt",
+  );
+}
 
 export function transactionLog(state: State, year: number, month: number): LogRow[] {
   const spends: LogRow[] = state.spends
@@ -406,7 +654,23 @@ export function transactionLog(state: State, year: number, month: number): LogRo
       notes: "",
     });
   }
-  return [...spends, ...bills].sort((a, b) => a.day - b.day || a.name.localeCompare(b.name));
+  const debts: LogRow[] = [];
+  for (const debt of state.debts) {
+    const paid = state.debtPaid[payKey(year, month, debt.id)] ?? 0;
+    if (paid <= 0) continue;
+    const when = debtDueWhen(debt);
+    debts.push({
+      id: `debt-pay-${debt.id}`,
+      year,
+      month,
+      day: when.year === year && when.month === month ? when.day : 1,
+      name: debt.name,
+      group: "Debt",
+      amount: paid,
+      notes: "",
+    });
+  }
+  return [...spends, ...bills, ...debts].sort((a, b) => a.day - b.day || a.name.localeCompare(b.name));
 }
 
 export function yearReview(state: State, year: number) {

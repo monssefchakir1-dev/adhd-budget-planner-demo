@@ -3,7 +3,13 @@ dist
 .DS_Store
 video 
 .tmp-frames
+.tmp-*
 *.mov
 *.mp4
 .vercel
 .env*
+*.pem
+*.key
+license-codes*
+LICENSE-CODES*
+tsconfig.tsbuildinfo
