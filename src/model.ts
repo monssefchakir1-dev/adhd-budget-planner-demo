@@ -401,33 +401,275 @@ export function averageApr(debts: Debt[]) {
   return debts.reduce((sum, debt) => sum + debt.apr * debt.balance, 0) / total;
 }
 
+/** Shift a calendar month by `delta` (negative = past). */
+function shiftMonth(year: number, month: number, delta: number) {
+  const date = new Date(year, month - 1 + delta, 1);
+  return { year: date.getFullYear(), month: date.getMonth() + 1 };
+}
+
+/** Demo seed: average US working woman with several months of lived-in history. */
 export function seed(): State {
   const y = TODAY.year;
   const m = TODAY.month;
+  const paycheck = 3850;
+  const sideHustle = 220;
+
+  // Recurring envelope plans (Needs / Wants / Savings).
+  const rent = 1325;
+  const electric = 98;
+  const internet = 70;
+  const phone = 78;
+  const groceries = 420;
+  const carInsurance = 128;
+  const gas = 160;
+  const dining = 150;
+  const streaming = 38;
+  const shopping = 100;
+  const emergencyPlan = 200;
+  const vacationPlan = 125;
+
+  // Debt minimums (paid monthly).
+  const creditMin = 85;
+  const studentMin = 185;
+  const autoMin = 295;
+
+  const payments: Record<string, number> = {};
+  const debtPaid: Record<string, number> = {};
+  const paycheckByMonth: Record<string, number> = {};
+  const spends: Spend[] = [];
+
+  // Lock paycheck history for the past 5 months + current (small raise mid-window).
+  for (let back = 5; back >= 0; back -= 1) {
+    const when = shiftMonth(y, m, -back);
+    const amount = back >= 3 ? 3725 : paycheck;
+    paycheckByMonth[monthKey(when.year, when.month)] = amount;
+  }
+
+  // Full recurring payments for past months; current month nearly complete (end of month).
+  for (let back = 5; back >= 0; back -= 1) {
+    const when = shiftMonth(y, m, -back);
+    const current = back === 0;
+    const electricPaid = current ? electric : electric + (back % 2 === 0 ? 6 : -4);
+    const groceryPaid = current ? 390 : groceries;
+    const diningPaid = current ? 120 : dining;
+    const shoppingPaid = current ? 65 : shopping;
+
+    payments[payKey(when.year, when.month, "rent")] = rent;
+    payments[payKey(when.year, when.month, "electric")] = Math.max(0, electricPaid);
+    payments[payKey(when.year, when.month, "internet")] = internet;
+    payments[payKey(when.year, when.month, "phone")] = phone;
+    payments[payKey(when.year, when.month, "groceries")] = groceryPaid;
+    payments[payKey(when.year, when.month, "car-insurance")] = carInsurance;
+    payments[payKey(when.year, when.month, "gas")] = gas;
+    payments[payKey(when.year, when.month, "dining")] = diningPaid;
+    payments[payKey(when.year, when.month, "streaming")] = streaming;
+    payments[payKey(when.year, when.month, "shopping")] = shoppingPaid;
+    payments[payKey(when.year, when.month, "emergency")] = emergencyPlan;
+    payments[payKey(when.year, when.month, "vacation")] = current ? 100 : vacationPlan;
+
+    debtPaid[payKey(when.year, when.month, "chase-card")] = current ? creditMin + 40 : creditMin + (back === 2 ? 60 : 25);
+    debtPaid[payKey(when.year, when.month, "student-loan")] = studentMin;
+    debtPaid[payKey(when.year, when.month, "auto-loan")] = autoMin;
+  }
+
+  // Extra one-off spends across recent months (US stores / everyday life).
+  const spendSeed: Omit<Spend, "id" | "year" | "month">[] = [
+    { name: "Target run", amount: 47.82, group: "Needs", day: 6, notes: "Household + toiletries" },
+    { name: "Trader Joe's", amount: 62.15, group: "Needs", day: 11, notes: "Weekly groceries top-up" },
+    { name: "Shell gas station", amount: 48.4, group: "Needs", day: 9, notes: "" },
+    { name: "CVS Pharmacy", amount: 24.67, group: "Needs", day: 16, notes: "Prescription copay" },
+    { name: "Starbucks", amount: 6.45, group: "Wants", day: 3, notes: "" },
+    { name: "Chipotle", amount: 14.85, group: "Wants", day: 7, notes: "" },
+    { name: "Amazon", amount: 39.99, group: "Wants", day: 13, notes: "Kitchen organizer" },
+    { name: "Uber", amount: 18.2, group: "Wants", day: 19, notes: "Night out downtown" },
+    { name: "Hulu add-on", amount: 9.99, group: "Wants", day: 8, notes: "" },
+  ];
+
+  let spendSeq = 0;
+  for (let back = 4; back >= 0; back -= 1) {
+    const when = shiftMonth(y, m, -back);
+    for (const row of spendSeed) {
+      // Skip a couple of rows in older months so history isn't identical.
+      if (back >= 3 && (row.day === 19 || row.day === 13)) continue;
+      if (back === 0 && row.day > TODAY.day) continue;
+      const wobble = ((back + row.day) % 5) * 0.35;
+      spends.push({
+        id: `spend-${spendSeq++}`,
+        name: row.name,
+        amount: Math.round((row.amount + wobble) * 100) / 100,
+        group: row.group,
+        year: when.year,
+        month: when.month,
+        day: Math.min(row.day, new Date(when.year, when.month, 0).getDate()),
+        notes: row.notes,
+      });
+    }
+  }
+
+  // A few larger one-offs that make the log feel real.
+  const twoBack = shiftMonth(y, m, -2);
+  const oneBack = shiftMonth(y, m, -1);
+  spends.push(
+    {
+      id: `spend-${spendSeq++}`,
+      name: "Costco",
+      amount: 126.4,
+      group: "Needs",
+      year: twoBack.year,
+      month: twoBack.month,
+      day: 18,
+      notes: "Bulk household + snacks",
+    },
+    {
+      id: `spend-${spendSeq++}`,
+      name: "Delta Airlines",
+      amount: 218,
+      group: "Wants",
+      year: oneBack.year,
+      month: oneBack.month,
+      day: 4,
+      notes: "Holiday flight deposit",
+    },
+    {
+      id: `spend-${spendSeq++}`,
+      name: "Sephora",
+      amount: 42.5,
+      group: "Wants",
+      year: oneBack.year,
+      month: oneBack.month,
+      day: 22,
+      notes: "",
+    },
+  );
+
+  const priorYear = y - 1;
+  const creditBalance = 2840;
+  const creditOriginal = 4500;
+  const nextMonth = shiftMonth(y, m, 1);
 
   return {
-    name: "",
+    name: "Jessica Ramirez",
     photo: "",
     night: false,
     colorway: "clay",
-    cash: 0,
-    paycheck: 0,
-    paycheckByMonth: {},
+    cash: 185,
+    paycheck,
+    paycheckByMonth,
     currency: "USD",
     language: "en",
     paycheckDay: 1,
     startingBalance: 0,
     rollover: false,
     debtFocus: "interest",
-    incomeSources: [],
-    bills: [],
-    debts: [],
-    funds: [],
-    goals: [],
-    payments: {},
-    debtPaid: {},
-    spends: [],
-    archives: [],
+    incomeSources: [
+      {
+        id: "side-instacart",
+        name: "Instacart side hustle",
+        amount: sideHustle,
+        date: isoDate(y, m, 15),
+        monthly: true,
+      },
+      {
+        id: "bonus-q3",
+        name: "Work performance bonus",
+        amount: 450,
+        date: isoDate(oneBack.year, oneBack.month, 20),
+        monthly: false,
+      },
+    ],
+    bills: [
+      { id: "rent", name: "Rent — Oakwood Apts", group: "Needs", dueDay: 1, plan: rent },
+      { id: "electric", name: "Duke Energy", group: "Needs", dueDay: 14, plan: electric },
+      { id: "internet", name: "Spectrum Internet", group: "Needs", dueDay: 10, plan: internet },
+      { id: "phone", name: "T-Mobile", group: "Needs", dueDay: 22, plan: phone },
+      { id: "groceries", name: "Groceries", group: "Needs", dueDay: 28, plan: groceries },
+      { id: "car-insurance", name: "Geico car insurance", group: "Needs", dueDay: 5, plan: carInsurance },
+      { id: "gas", name: "Gas & transit", group: "Needs", dueDay: 15, plan: gas },
+      { id: "dining", name: "Dining out", group: "Wants", dueDay: 25, plan: dining },
+      { id: "streaming", name: "Netflix + Spotify", group: "Wants", dueDay: 8, plan: streaming },
+      { id: "shopping", name: "Shopping", group: "Wants", dueDay: 20, plan: shopping },
+      {
+        id: "vacation",
+        name: "Vacation fund",
+        group: "Savings",
+        dueDay: 1,
+        plan: vacationPlan,
+        fundId: "vacation-fund",
+        goalId: "vacation-goal",
+      },
+      {
+        id: "emergency",
+        name: "Emergency fund",
+        group: "Savings",
+        dueDay: 1,
+        plan: emergencyPlan,
+        fundId: "emergency-fund",
+      },
+    ],
+    debts: [
+      {
+        id: "chase-card",
+        name: "Chase Freedom credit card",
+        balance: creditBalance,
+        original: creditOriginal,
+        minimum: creditMin,
+        apr: 24.99,
+        dueDate: isoDate(y, m, Math.min(27, new Date(y, m, 0).getDate())),
+      },
+      {
+        id: "student-loan",
+        name: "Nelnet student loan",
+        balance: 16200,
+        original: 24000,
+        minimum: studentMin,
+        apr: 5.5,
+        dueDate: isoDate(nextMonth.year, nextMonth.month, 8),
+      },
+      {
+        id: "auto-loan",
+        name: "Toyota Financial auto loan",
+        balance: 9450,
+        original: 18500,
+        minimum: autoMin,
+        apr: 6.9,
+        dueDate: isoDate(nextMonth.year, nextMonth.month, 5),
+      },
+    ],
+    funds: [
+      { id: "emergency-fund", name: "Emergency fund", balance: 4200 },
+      { id: "vacation-fund", name: "Vacation fund", balance: 975 },
+    ],
+    goals: [
+      {
+        id: "vacation-goal",
+        name: "Vacation fund",
+        target: 2500,
+        saved: 975,
+        due: isoDate(y + 1, 6, 15),
+        note: "Beach trip with friends next summer. Flights first.",
+      },
+      {
+        id: "credit-goal",
+        name: "Pay off the credit card",
+        target: creditBalance,
+        saved: creditOriginal - creditBalance,
+        due: isoDate(y + 1, 3, 31),
+        note: "Paying a little extra above the Chase minimum each month.",
+      },
+    ],
+    payments,
+    debtPaid,
+    spends,
+    archives: [
+      {
+        id: "archive-prior-year",
+        label: `${priorYear} wrap-up`,
+        year: priorYear,
+        savedAt: isoDate(y, 1, 3) + "T15:00:00.000Z",
+        income: 3725 * 12 + 180 * 12,
+        out: 41_280,
+      },
+    ],
     browseYear: y,
     browseMonth: m,
   };
