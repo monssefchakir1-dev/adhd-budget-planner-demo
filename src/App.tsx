@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ChangeEvent } from "react";
+import { DEMO_BUILD_ID } from "./demo";
 import {
   COLORWAYS,
   CURRENCIES,
@@ -1813,6 +1814,7 @@ function Settings() {
           ))
         )}
       </article>
+      <p className="fine">Build {DEMO_BUILD_ID}</p>
     </div>
   );
 }

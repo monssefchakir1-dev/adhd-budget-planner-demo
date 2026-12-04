@@ -1,5 +1,5 @@
-const CACHE = "budget-planner-demo-v4";
-const PRECACHE = ["/", "/index.html", "/manifest.webmanifest", "/pwa-192.png", "/pwa-512.png"];
+const CACHE = "budget-planner-demo-v5";
+const PRECACHE = ["/", "/index.html", "/manifest.webmanifest", "/pwa-192.png", "/pwa-512.png", "/demo-avatar.jpg"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -18,7 +18,44 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
 
+  // App shell / navigations: bypass HTTP cache when online so new deployments load immediately,
+  // and keep offline fallback updated in Cache Storage.
+  if (request.mode === "navigate") {
+    event.respondWith(
+      caches.open(CACHE).then(async (cache) => {
+        try {
+          const response = await fetch(request, { cache: "no-store" });
+          if (response && response.ok) {
+            cache.put(request, response.clone());
+            cache.put("/index.html", response.clone());
+          }
+          return response;
+        } catch {
+          return (await cache.match(request)) || (await cache.match("/index.html"));
+        }
+      }),
+    );
+    return;
+  }
+
+  // Content-hashed Vite assets are immutable: cache-first with network fallback.
+  if (url.pathname.startsWith("/assets/")) {
+    event.respondWith(
+      caches.open(CACHE).then(async (cache) => {
+        const cached = await cache.match(request);
+        if (cached) return cached;
+        const response = await fetch(request);
+        if (response && response.ok) cache.put(request, response.clone());
+        return response;
+      }),
+    );
+    return;
+  }
+
+  // Other same-origin static files: stale-while-revalidate.
   event.respondWith(
     caches.open(CACHE).then(async (cache) => {
       const cached = await cache.match(request);
@@ -28,13 +65,6 @@ self.addEventListener("fetch", (event) => {
           return response;
         })
         .catch(() => cached);
-
-      // App shell / navigations: prefer network, fall back to cache / index
-      if (request.mode === "navigate") {
-        return network.then((response) => response || cache.match("/index.html"));
-      }
-
-      // Assets: cache-first, then network
       return cached || network;
     }),
   );
