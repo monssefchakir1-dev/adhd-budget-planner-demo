@@ -80,11 +80,35 @@ type Store = {
 
 const BudgetContext = createContext<Store | null>(null);
 
+function shouldRefreshUnmodifiedDemo(saved: Partial<State>): boolean {
+  // Never overwrite any visitor who has made even a single edit in the demo.
+  if (loadDemoUsed() > 0) return false;
+  // Upgrade unmodified legacy default seeds (e.g. pre-reset 97eefac or older visa/car/student seeds).
+  const hasLegacyDebt = (saved.debts ?? []).some(
+    (debt) => debt.id === "student-loan" || debt.id === "visa" || debt.id === "car" || debt.id === "student",
+  );
+  const hasLegacyIncome = (saved.incomeSources ?? []).some((source) => source.id === "side-instacart");
+  const hasLegacyRent = (saved.bills ?? []).some(
+    (bill) => bill.id === "rent" && bill.name === "Rent — Oakwood Apts",
+  );
+  if (hasLegacyDebt || hasLegacyIncome || hasLegacyRent) return true;
+  // Keep unmodified default demo aligned with the current calendar month on later visits.
+  if (
+    typeof saved.browseYear === "number" &&
+    typeof saved.browseMonth === "number" &&
+    (saved.browseYear !== TODAY.year || saved.browseMonth !== TODAY.month)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function load(): State {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return seed();
     const saved = JSON.parse(raw) as Partial<State>;
+    if (shouldRefreshUnmodifiedDemo(saved)) return seed();
     const base = seed();
     const next: State = { ...base, ...saved };
     next.spends = (saved.spends ?? []).map((spend) => ({

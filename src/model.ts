@@ -429,8 +429,12 @@ export function seed(): State {
     paydaysByMonth[dt.getUTCMonth() + 1].push(dt.getUTCDate());
   }
   const currentMonthPaydays = paydaysByMonth[m];
+  const lastDayOfMonth = new Date(y, m, 0).getDate();
   const paycheckDay = currentMonthPaydays[0] ?? 1;
-  const secondPayday = currentMonthPaydays[1] ?? Math.min(18, new Date(y, m, 0).getDate());
+  const secondPayday = currentMonthPaydays[1] ?? Math.min(18, lastDayOfMonth);
+  // Keep open variable envelopes anchored near month-end so they never turn overdue on days 29–31
+  // or overflow February, while preserving exact dueDay 28 early in the month.
+  const variableDueDay = Math.min(lastDayOfMonth, Math.max(28, todayDay + 15));
 
   // Monthly living expense & savings allocations (US household — Raleigh, NC).
   const rent = 1450;
@@ -683,16 +687,16 @@ export function seed(): State {
       { id: "water", name: "Water & Utilities", group: "Needs", dueDay: earlyDay(2), plan: water },
       { id: "internet", name: "Spectrum — Internet", group: "Needs", dueDay: earlyDay(3), plan: internet },
       { id: "phone", name: "Verizon — Mobile Phone", group: "Needs", dueDay: earlyDay(3), plan: phone },
-      { id: "groceries", name: "Groceries", group: "Needs", dueDay: 28, plan: groceries },
-      { id: "gas", name: "Gas & Transportation", group: "Needs", dueDay: 28, plan: gas },
-      { id: "personal-care", name: "Health & Personal Care", group: "Needs", dueDay: 28, plan: personalCare },
-      { id: "household", name: "Household Essentials", group: "Needs", dueDay: 28, plan: household },
+      { id: "groceries", name: "Groceries", group: "Needs", dueDay: variableDueDay, plan: groceries },
+      { id: "gas", name: "Gas & Transportation", group: "Needs", dueDay: variableDueDay, plan: gas },
+      { id: "personal-care", name: "Health & Personal Care", group: "Needs", dueDay: variableDueDay, plan: personalCare },
+      { id: "household", name: "Household Essentials", group: "Needs", dueDay: variableDueDay, plan: household },
       { id: "netflix", name: "Netflix — Subscription", group: "Wants", dueDay: earlyDay(1), plan: netflix },
       { id: "spotify", name: "Spotify — Subscription", group: "Wants", dueDay: earlyDay(2), plan: spotify },
       { id: "amazon-prime", name: "Amazon Prime", group: "Wants", dueDay: earlyDay(3), plan: amazonPrime },
-      { id: "dining", name: "Dining & Coffee", group: "Wants", dueDay: 28, plan: dining },
-      { id: "entertainment", name: "Entertainment", group: "Wants", dueDay: 28, plan: entertainment },
-      { id: "misc", name: "Miscellaneous", group: "Wants", dueDay: 28, plan: misc },
+      { id: "dining", name: "Dining & Coffee", group: "Wants", dueDay: variableDueDay, plan: dining },
+      { id: "entertainment", name: "Entertainment", group: "Wants", dueDay: variableDueDay, plan: entertainment },
+      { id: "misc", name: "Miscellaneous", group: "Wants", dueDay: variableDueDay, plan: misc },
       {
         id: "emergency",
         name: "Emergency Fund",

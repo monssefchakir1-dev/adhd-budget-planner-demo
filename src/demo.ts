@@ -5,6 +5,9 @@ export const DEMO_ETSY_URL =
 /** Free edits in the live demo. Starts at 0/15, locks at 15/15. */
 export const DEMO_MAX_CHANGES = 15;
 
+/** Build identifier for verifying which demo build is active on a device. */
+export const DEMO_BUILD_ID = "demo-2026-12-04-v5";
+
 /** Bumped when the demo seed changes so returning visitors see fresh sample data. */
 export const DEMO_STORAGE_KEY = "adhd-budget-planner-demo-v3";
 export const DEMO_USED_KEY = "adhd-budget-planner-demo-used-v3";
