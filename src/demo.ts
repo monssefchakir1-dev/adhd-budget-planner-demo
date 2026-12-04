@@ -6,7 +6,11 @@ export const DEMO_ETSY_URL =
 export const DEMO_MAX_CHANGES = 15;
 
 /** Build identifier for verifying which demo build is active on a device. */
-export const DEMO_BUILD_ID = "demo-2026-12-04-v5";
+export const DEMO_BUILD_ID = "demo-2026-12-04-v6";
+
+/** Seed version marker used only to upgrade unmodified demo sessions (`used === 0`). */
+export const DEMO_SEED_VERSION = "nyc-v6";
+export const DEMO_SEED_MARKER_KEY = "adhd-budget-planner-demo-seed-version";
 
 /** Bumped when the demo seed changes so returning visitors see fresh sample data. */
 export const DEMO_STORAGE_KEY = "adhd-budget-planner-demo-v3";

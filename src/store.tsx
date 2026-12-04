@@ -2,6 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import {
   DEMO_ETSY_URL,
   DEMO_MAX_CHANGES,
+  DEMO_SEED_MARKER_KEY,
+  DEMO_SEED_VERSION,
   DEMO_STORAGE_KEY,
   loadDemoUsed,
   saveDemoUsed,
@@ -80,18 +82,45 @@ type Store = {
 
 const BudgetContext = createContext<Store | null>(null);
 
+function readSeedMarker(): string | null {
+  try {
+    return localStorage.getItem(DEMO_SEED_MARKER_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeSeedMarker() {
+  try {
+    localStorage.setItem(DEMO_SEED_MARKER_KEY, DEMO_SEED_VERSION);
+  } catch {
+    /* ignore storage quota failures */
+  }
+}
+
 function shouldRefreshUnmodifiedDemo(saved: Partial<State>): boolean {
   // Never overwrite any visitor who has made even a single edit in the demo.
   if (loadDemoUsed() > 0) return false;
-  // Upgrade unmodified legacy default seeds (e.g. pre-reset 97eefac or older visa/car/student seeds).
+  // Upgrade unmodified legacy default seeds (pre-reset 97eefac, Raleigh v5, or older seed versions).
   const hasLegacyDebt = (saved.debts ?? []).some(
-    (debt) => debt.id === "student-loan" || debt.id === "visa" || debt.id === "car" || debt.id === "student",
+    (debt) =>
+      debt.id === "student-loan" ||
+      debt.id === "visa" ||
+      debt.id === "car" ||
+      debt.id === "student" ||
+      debt.id === "auto-loan" ||
+      debt.id === "chase-card",
   );
   const hasLegacyIncome = (saved.incomeSources ?? []).some((source) => source.id === "side-instacart");
-  const hasLegacyRent = (saved.bills ?? []).some(
-    (bill) => bill.id === "rent" && bill.name === "Rent — Oakwood Apts",
+  const hasLegacyBill = (saved.bills ?? []).some(
+    (bill) =>
+      (bill.id === "rent" && bill.name === "Rent — Oakwood Apts") ||
+      bill.id === "car-insurance" ||
+      bill.id === "car-maintenance" ||
+      bill.name === "Duke Energy — Electricity",
   );
-  if (hasLegacyDebt || hasLegacyIncome || hasLegacyRent) return true;
+  if (hasLegacyDebt || hasLegacyIncome || hasLegacyBill) return true;
+  if (readSeedMarker() !== DEMO_SEED_VERSION) return true;
   // Keep unmodified default demo aligned with the current calendar month on later visits.
   if (
     typeof saved.browseYear === "number" &&
@@ -103,12 +132,17 @@ function shouldRefreshUnmodifiedDemo(saved: Partial<State>): boolean {
   return false;
 }
 
+function freshSeed(): State {
+  writeSeedMarker();
+  return seed();
+}
+
 function load(): State {
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return seed();
+    if (!raw) return freshSeed();
     const saved = JSON.parse(raw) as Partial<State>;
-    if (shouldRefreshUnmodifiedDemo(saved)) return seed();
+    if (shouldRefreshUnmodifiedDemo(saved)) return freshSeed();
     const base = seed();
     const next: State = { ...base, ...saved };
     next.spends = (saved.spends ?? []).map((spend) => ({
@@ -163,7 +197,7 @@ function load(): State {
     }));
     return next;
   } catch {
-    return seed();
+    return freshSeed();
   }
 }
 
@@ -831,7 +865,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     reset: () => {
       if (usedRef.current >= DEMO_MAX_CHANGES) return;
       bumpUsed();
-      setState(seed());
+      setState(freshSeed());
     },
   };
 
