@@ -407,83 +407,147 @@ function shiftMonth(year: number, month: number, delta: number) {
   return { year: date.getFullYear(), month: date.getMonth() + 1 };
 }
 
-/** Demo seed: Jessica Ramirez (Raleigh, NC) — realistic American biweekly lifestyle scenario. */
-export function seed(): State {
-  const y = TODAY.year;
-  const m = TODAY.month;
-  const todayDay = TODAY.day;
-  const earlyDay = (day: number) => Math.min(day, todayDay);
+/** Add `offset` calendar days safely across month, leap-year, and year boundaries. */
+function addCalendarDays(year: number, month: number, day: number, offset: number) {
+  const dt = new Date(year, month - 1, day + offset);
+  return { year: dt.getFullYear(), month: dt.getMonth() + 1, day: dt.getDate() };
+}
 
-  // Biweekly take-home paychecks anchored to Friday, Jan 2, 2026 (26 paydays/year).
-  const biweeklyPaycheck = 2450;
-  const freelanceMonthly = 250;
-  const paydaysByMonth: Record<number, number[]> = {};
-  for (let month = 1; month <= 12; month += 1) paydaysByMonth[month] = [];
+/** Biweekly Friday paydays grouped by month (1–12) for any calendar year. */
+function biweeklyPaydaysByMonth(year: number) {
+  const byMonth: Record<number, number[]> = {};
+  for (let month = 1; month <= 12; month += 1) byMonth[month] = [];
   const anchorUtc = Date.UTC(2026, 0, 2);
-  const yearStartUtc = Date.UTC(y, 0, 1);
-  const yearEndUtc = Date.UTC(y, 11, 31);
+  const yearStartUtc = Date.UTC(year, 0, 1);
+  const yearEndUtc = Date.UTC(year, 11, 31);
   const stepMs = 14 * 86_400_000;
   const stepsFromAnchor = Math.ceil((yearStartUtc - anchorUtc) / stepMs);
   for (let t = anchorUtc + stepsFromAnchor * stepMs; t <= yearEndUtc; t += stepMs) {
     const dt = new Date(t);
-    paydaysByMonth[dt.getUTCMonth() + 1].push(dt.getUTCDate());
+    byMonth[dt.getUTCMonth() + 1].push(dt.getUTCDate());
   }
-  const currentMonthPaydays = paydaysByMonth[m];
+  return byMonth;
+}
+
+/** Demo seed: Jessica Ramirez (New York City) — realistic NYC working professional scenario. */
+export function seed(): State {
+  const y = TODAY.year;
+  const m = TODAY.month;
+  const todayDay = TODAY.day;
   const lastDayOfMonth = new Date(y, m, 0).getDate();
+  const earlyDay = (day: number) => Math.min(day, todayDay);
+  const upcomingDay = (offset: number) => Math.min(lastDayOfMonth, todayDay + offset);
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+
+  // Biweekly take-home paychecks (NYC salaried professional, ~$118k gross, 26 paydays/year) + monthly consulting.
+  const biweeklyPaycheck = 2940;
+  const consultingMonthly = 385;
+  const paydaysCurrentYear = biweeklyPaydaysByMonth(y);
+  const paydaysPriorYear = biweeklyPaydaysByMonth(y - 1);
+  const currentMonthPaydays = paydaysCurrentYear[m];
   const paycheckDay = currentMonthPaydays[0] ?? 1;
   const secondPayday = currentMonthPaydays[1] ?? Math.min(18, lastDayOfMonth);
-  // Keep open variable envelopes anchored near month-end so they never turn overdue on days 29–31
-  // or overflow February, while preserving exact dueDay 28 early in the month.
-  const variableDueDay = Math.min(lastDayOfMonth, Math.max(28, todayDay + 15));
 
-  // Monthly living expense & savings allocations (US household — Raleigh, NC).
-  const rent = 1450;
-  const electric = 95;
-  const water = 55;
-  const internet = 65;
-  const phone = 55;
-  const carInsurance = 145;
+  // Variable envelopes stay anchored to month-end so they never turn overdue on any day (including Feb 28/29 & day 31).
+  const variableDueDay = lastDayOfMonth;
+
+  // Monthly NYC Needs bills & envelopes.
+  const rent = 2285;
+  const rentersInsurance = 18.75;
+  const internet = 79.99;
+  const conEdison = 118.45;
+  const verizon = 68.5;
   const groceries = 420;
-  const gas = 140;
-  const personalCare = 125;
-  const household = 100;
+  const transit = 148;
+  const healthPharmacy = 115;
+  const household = 95;
+
+  // Monthly NYC Wants subscriptions & lifestyle envelopes.
   const netflix = 17.99;
-  const spotify = 11.99;
   const amazonPrime = 14.99;
-  const dining = 180;
-  const entertainment = 100;
-  const misc = 100;
+  const spotify = 11.99;
+  const nycGym = 44.99;
+  const dining = 245;
+  const entertainment = 145;
+  const shopping = 135;
 
-  // Monthly savings contributions (total $625/mo, synced to funds & goals).
-  const emergencyPlan = 400;
-  const vacationPlan = 150;
-  const carMaintenancePlan = 75;
+  // Monthly Savings contributions ($950/mo total, synced 1:1 with funds & linked goals).
+  const emergencyPlan = 450;
+  const movingPlan = 175;
+  const vacationPlan = 185;
+  const profDevPlan = 75;
+  const holidayGiftsPlan = 65;
 
-  // Debt monthly payments (kept strictly in debts/debtPaid — never duplicated in bills).
-  const chaseMinimum = 65;
-  const chasePlannedPayment = 200;
-  const autoPayment = 325;
+  // Monthly NYC Debt portfolio (strictly in debts/debtPaid — never duplicated in bills; no auto loan).
+  const chaseMin = 95;
+  const chasePastPayment = 185;
+  const amexMin = 65;
+  const amexPastPayment = 115;
+  const studentLoanMin = 238.4;
 
   const payments: Record<string, number> = {};
   const debtPaid: Record<string, number> = {};
   const paycheckByMonth: Record<string, number> = {};
   const spends: Spend[] = [];
-  const round2 = (n: number) => Math.round(n * 100) / 100;
+  const incomeSources: IncomeSource[] = [
+    {
+      id: "second-paycheck",
+      name: "Second biweekly paycheck",
+      amount: biweeklyPaycheck,
+      date: isoDate(y, m, secondPayday),
+      monthly: true,
+    },
+    {
+      id: "consulting-income",
+      name: "Freelance brand consulting",
+      amount: consultingMonthly,
+      date: isoDate(y, m, Math.min(10, lastDayOfMonth)),
+      monthly: true,
+    },
+  ];
 
   let spendSeq = 0;
 
-  // Historical completed months (Jan through prior month): realistic US merchant spends + balanced envelope payments.
+  // Build coherent historical completed months:
+  // all prior months in the current year, plus trailing prior-year months when early in the year (min 6 months history).
+  const historicalMonths: { year: number; month: number }[] = [];
+  const trailingPriorCount = Math.max(0, 6 - (m - 1));
+  for (let month = 12 - trailingPriorCount + 1; month <= 12; month += 1) {
+    historicalMonths.push({ year: y - 1, month });
+  }
   for (let month = 1; month < m; month += 1) {
-    paycheckByMonth[monthKey(y, month)] = biweeklyPaycheck;
-    const wobble = ((month % 4) - 1.5) * 1.15;
-    const isRecent = month >= m - 2;
+    historicalMonths.push({ year: y, month });
+  }
 
-    const tjAmount = round2(67.42 + wobble);
-    const shellAmount = round2(42.18 + (month % 3) * 1.65);
-    const targetAmount = round2(38.76 + (month % 3) * 1.9);
-    const starbucksAmount = round2(6.45 + (month % 2) * 0.4);
-    const costcoAmount = isRecent || month % 2 === 0 ? round2(112.84 + wobble * 2) : 0;
-    const amazonAmount = isRecent || month % 2 === 1 ? round2(24.99 + (month % 4) * 3.5) : 0;
+  for (let idx = 0; idx < historicalMonths.length; idx += 1) {
+    const { year: hy, month: hm } = historicalMonths[idx];
+    const hLast = new Date(hy, hm, 0).getDate();
+    const hDay = (d: number) => Math.min(d, hLast);
+    paycheckByMonth[monthKey(hy, hm)] = biweeklyPaycheck;
+
+    const hPaydays = (hy === y ? paydaysCurrentYear : paydaysPriorYear)[hm] ?? [];
+    if (hPaydays.length >= 3) {
+      incomeSources.push({
+        id: `third-paycheck-${hy}-${hm}`,
+        name: "Third biweekly paycheck",
+        amount: biweeklyPaycheck,
+        date: isoDate(hy, hm, hPaydays[2]),
+        monthly: false,
+      });
+    }
+
+    const wobble = ((hm % 4) - 1.5) * 2.15;
+    const isRecent = idx >= historicalMonths.length - 3;
+
+    const tjAmount = round2(71.34 + wobble);
+    const omnyAmount = 34;
+    const wfAmount = isRecent || hm % 2 === 0 ? round2(56.42 + (hm % 3) * 3.15) : 0;
+    const cvsAmount = isRecent ? round2(21.65 + (hm % 3) * 2.4) : 0;
+    const targetAmount = isRecent || hm % 2 === 1 ? round2(34.8 + (hm % 4) * 2.25) : 0;
+    const uberAmount = isRecent ? round2(19.45 + (hm % 3) * 2.75) : 0;
+    const coffeeAmount = round2(7.15 + (hm % 3) * 0.65);
+    const diningSpotAmount = hm % 2 === 0 ? round2(28.4 + (hm % 3) * 4.2) : 0;
+    const amazonAmount = hm % 2 === 1 || isRecent ? round2(26.95 + (hm % 4) * 4.1) : 0;
 
     spends.push(
       {
@@ -491,56 +555,91 @@ export function seed(): State {
         name: "Trader Joe's",
         amount: tjAmount,
         group: "Needs",
-        year: y,
-        month,
-        day: 5,
-        notes: "Weekly groceries & produce",
+        year: hy,
+        month: hm,
+        day: hDay(4),
+        notes: "Weekly groceries & produce — Union Square",
       },
       {
         id: `spend-${spendSeq++}`,
-        name: "Starbucks",
-        amount: starbucksAmount,
+        name: "OMNY / MTA",
+        amount: omnyAmount,
+        group: "Needs",
+        year: hy,
+        month: hm,
+        day: hDay(8),
+        notes: "Weekly subway & bus fare cap",
+      },
+      {
+        id: `spend-${spendSeq++}`,
+        name: hm % 2 === 0 ? "Starbucks" : "Joe Coffee NYC",
+        amount: coffeeAmount,
         group: "Wants",
-        year: y,
-        month,
-        day: 9,
-        notes: "Coffee",
+        year: hy,
+        month: hm,
+        day: hDay(11),
+        notes: "Morning oat latte",
       },
     );
-    if (isRecent) {
-      spends.push(
-        {
-          id: `spend-${spendSeq++}`,
-          name: "Shell",
-          amount: shellAmount,
-          group: "Needs",
-          year: y,
-          month,
-          day: 12,
-          notes: "Gas fill-up",
-        },
-        {
-          id: `spend-${spendSeq++}`,
-          name: "Target",
-          amount: targetAmount,
-          group: "Needs",
-          year: y,
-          month,
-          day: 16,
-          notes: "Household essentials",
-        },
-      );
-    }
-    if (costcoAmount > 0) {
+
+    if (wfAmount > 0) {
       spends.push({
         id: `spend-${spendSeq++}`,
-        name: "Costco",
-        amount: costcoAmount,
+        name: "Whole Foods Market",
+        amount: wfAmount,
         group: "Needs",
-        year: y,
-        month,
-        day: 19,
-        notes: "Bulk groceries & pantry staples",
+        year: hy,
+        month: hm,
+        day: hDay(14),
+        notes: "Fresh produce & meal prep",
+      });
+    }
+    if (cvsAmount > 0) {
+      spends.push({
+        id: `spend-${spendSeq++}`,
+        name: "CVS Pharmacy",
+        amount: cvsAmount,
+        group: "Needs",
+        year: hy,
+        month: hm,
+        day: hDay(16),
+        notes: "Pharmacy & personal care",
+      });
+    }
+    if (targetAmount > 0) {
+      spends.push({
+        id: `spend-${spendSeq++}`,
+        name: "Target",
+        amount: targetAmount,
+        group: "Needs",
+        year: hy,
+        month: hm,
+        day: hDay(19),
+        notes: "Apartment & cleaning supplies",
+      });
+    }
+    if (uberAmount > 0) {
+      spends.push({
+        id: `spend-${spendSeq++}`,
+        name: "Uber",
+        amount: uberAmount,
+        group: "Needs",
+        year: hy,
+        month: hm,
+        day: hDay(21),
+        notes: "Late-evening rideshare home",
+      });
+    }
+    if (diningSpotAmount > 0) {
+      spends.push({
+        id: `spend-${spendSeq++}`,
+        name: "Sweetgreen",
+        amount: diningSpotAmount,
+        group: "Wants",
+        year: hy,
+        month: hm,
+        day: hDay(23),
+        notes: "Workday lunches — Midtown",
       });
     }
     if (amazonAmount > 0) {
@@ -549,73 +648,98 @@ export function seed(): State {
         name: "Amazon",
         amount: amazonAmount,
         group: "Wants",
-        year: y,
-        month,
-        day: 22,
-        notes: "Household purchase",
+        year: hy,
+        month: hm,
+        day: hDay(25),
+        notes: "Home & desk essentials",
       });
     }
 
-    // Seasonal Raleigh electric variation (warm summer AC months slightly higher).
-    const seasonalElectric = month >= 6 && month <= 9 ? electric + 14 : electric + (month % 2 === 0 ? 4 : -5);
+    // Seasonal NYC Con Edison variation (summer AC peak, milder spring/fall; capped at plan).
+    const seasonalConEd =
+      hm >= 7 && hm <= 8 ? conEdison : hm >= 4 && hm <= 5 ? round2(conEdison - 16.2) : round2(conEdison - 6.8 + (hm % 3) * 2.1);
 
-    payments[payKey(y, month, "rent")] = rent;
-    payments[payKey(y, month, "car-insurance")] = carInsurance;
-    payments[payKey(y, month, "electric")] = round2(Math.min(electric, Math.max(0, seasonalElectric)));
-    payments[payKey(y, month, "water")] = water;
-    payments[payKey(y, month, "internet")] = internet;
-    payments[payKey(y, month, "phone")] = phone;
-    payments[payKey(y, month, "netflix")] = netflix;
-    payments[payKey(y, month, "spotify")] = spotify;
-    payments[payKey(y, month, "amazon-prime")] = amazonPrime;
+    payments[payKey(hy, hm, "rent")] = rent;
+    payments[payKey(hy, hm, "renters-insurance")] = rentersInsurance;
+    payments[payKey(hy, hm, "internet")] = internet;
+    payments[payKey(hy, hm, "con-edison")] = round2(Math.min(conEdison, Math.max(0, seasonalConEd)));
+    payments[payKey(hy, hm, "verizon")] = verizon;
+    payments[payKey(hy, hm, "netflix")] = netflix;
+    payments[payKey(hy, hm, "amazon-prime")] = amazonPrime;
+    payments[payKey(hy, hm, "spotify")] = spotify;
+    payments[payKey(hy, hm, "nyc-gym")] = nycGym;
 
-    // Subtract month's individual merchant spends from matching variable envelopes to prevent double-counting.
-    payments[payKey(y, month, "groceries")] = round2(Math.max(0, groceries - tjAmount - costcoAmount));
-    payments[payKey(y, month, "gas")] = round2(Math.max(0, gas - (isRecent ? shellAmount : 0)));
-    payments[payKey(y, month, "personal-care")] = personalCare;
-    payments[payKey(y, month, "household")] = round2(Math.max(0, household - (isRecent ? targetAmount : 0)));
-    payments[payKey(y, month, "dining")] = round2(Math.max(0, dining - starbucksAmount));
-    payments[payKey(y, month, "entertainment")] = entertainment;
-    payments[payKey(y, month, "misc")] = round2(Math.max(0, misc - amazonAmount));
+    // Subtract itemized spends from matching variable envelopes so historical totals have zero double-counting.
+    payments[payKey(hy, hm, "groceries")] = round2(Math.max(0, groceries - tjAmount - wfAmount));
+    payments[payKey(hy, hm, "transit")] = round2(Math.max(0, transit - omnyAmount - uberAmount));
+    payments[payKey(hy, hm, "health-pharmacy")] = round2(Math.max(0, healthPharmacy - cvsAmount));
+    payments[payKey(hy, hm, "household")] = round2(Math.max(0, household - targetAmount));
+    payments[payKey(hy, hm, "dining")] = round2(Math.max(0, dining - coffeeAmount - diningSpotAmount));
+    payments[payKey(hy, hm, "entertainment")] = round2(entertainment - (hm % 3) * 8.5);
+    payments[payKey(hy, hm, "shopping")] = round2(Math.max(0, shopping - amazonAmount));
 
-    payments[payKey(y, month, "emergency")] = emergencyPlan;
-    payments[payKey(y, month, "vacation")] = vacationPlan;
-    payments[payKey(y, month, "car-maintenance")] = carMaintenancePlan;
+    payments[payKey(hy, hm, "emergency")] = emergencyPlan;
+    payments[payKey(hy, hm, "moving")] = movingPlan;
+    payments[payKey(hy, hm, "vacation")] = vacationPlan;
+    payments[payKey(hy, hm, "prof-dev")] = profDevPlan;
+    payments[payKey(hy, hm, "holiday-gifts")] = holidayGiftsPlan;
 
-    debtPaid[payKey(y, month, "chase-card")] = chasePlannedPayment;
-    debtPaid[payKey(y, month, "auto-loan")] = autoPayment;
+    debtPaid[payKey(hy, hm, "chase-sapphire")] = chasePastPayment;
+    debtPaid[payKey(hy, hm, "amex-blue")] = amexPastPayment;
+    debtPaid[payKey(hy, hm, "aidvantage-loan")] = studentLoanMin;
   }
 
-  // Current month: start-of-month fixed bills, subscriptions, and debt payments settled;
-  // savings funded from Paycheck #1; variable envelopes open for the rest of the month (dueDay 28).
+  // Include current-month 3rd paycheck only if it has already landed (<= todayDay).
+  if (currentMonthPaydays.length >= 3 && currentMonthPaydays[2] <= todayDay) {
+    incomeSources.push({
+      id: `third-paycheck-${y}-${m}`,
+      name: "Third biweekly paycheck",
+      amount: biweeklyPaycheck,
+      date: isoDate(y, m, currentMonthPaydays[2]),
+      monthly: false,
+    });
+  }
+
+  // Current month: early fixed obligations settled; upcoming bills left open to populate Coming Up naturally.
   paycheckByMonth[monthKey(y, m)] = biweeklyPaycheck;
   payments[payKey(y, m, "rent")] = rent;
-  payments[payKey(y, m, "car-insurance")] = carInsurance;
-  payments[payKey(y, m, "electric")] = electric;
-  payments[payKey(y, m, "water")] = water;
-  payments[payKey(y, m, "internet")] = internet;
-  payments[payKey(y, m, "phone")] = phone;
+  payments[payKey(y, m, "renters-insurance")] = rentersInsurance;
   payments[payKey(y, m, "netflix")] = netflix;
-  payments[payKey(y, m, "spotify")] = spotify;
   payments[payKey(y, m, "amazon-prime")] = amazonPrime;
 
-  // Savings contributions from first biweekly paycheck ($325 paid, $300 left to save from Paycheck #2).
-  payments[payKey(y, m, "emergency")] = 200;
-  payments[payKey(y, m, "vacation")] = 75;
-  payments[payKey(y, m, "car-maintenance")] = 50;
+  // Variable envelopes with realistic varied progress (nearly spent, partially used, plenty remaining).
+  payments[payKey(y, m, "groceries")] = 164.3;
+  payments[payKey(y, m, "transit")] = 118.4;
+  payments[payKey(y, m, "health-pharmacy")] = 24.5;
+  payments[payKey(y, m, "household")] = 41.25;
+  payments[payKey(y, m, "dining")] = 148.65;
+  payments[payKey(y, m, "entertainment")] = 32;
+  payments[payKey(y, m, "shopping")] = 112.4;
 
-  // Monthly debt payments completed for the current cycle (next due dates are next month).
-  debtPaid[payKey(y, m, "chase-card")] = chasePlannedPayment;
-  debtPaid[payKey(y, m, "auto-loan")] = autoPayment;
+  // Savings contributions from Paycheck #1 ($525 paid, $425 left to save from Paycheck #2).
+  payments[payKey(y, m, "emergency")] = 250;
+  payments[payKey(y, m, "moving")] = 100;
+  payments[payKey(y, m, "vacation")] = 100;
+  payments[payKey(y, m, "prof-dev")] = 40;
+  payments[payKey(y, m, "holiday-gifts")] = 35;
 
-  // Current-month merchant transactions — strictly past dates (< todayDay) so none are future or in Coming Up.
+  // Federal student loan already settled this cycle; Chase & Amex cards open with upcoming due dates.
+  debtPaid[payKey(y, m, "aidvantage-loan")] = studentLoanMin;
+
+  // Current-month NYC merchant transactions — strictly past dates (< todayDay) so zero future completed transactions exist.
   const currentSpends: Omit<Spend, "id" | "year" | "month">[] = [
-    { name: "Costco", amount: 112.84, group: "Needs", day: 1, notes: "Groceries & pantry staples" },
-    { name: "Trader Joe's", amount: 67.42, group: "Needs", day: 2, notes: "Weekly groceries & produce" },
-    { name: "Shell", amount: 42.18, group: "Needs", day: 2, notes: "Gas fill-up" },
-    { name: "Target", amount: 38.76, group: "Needs", day: 2, notes: "Household essentials" },
-    { name: "Starbucks", amount: 6.45, group: "Wants", day: 3, notes: "Coffee" },
-    { name: "Amazon", amount: 24.99, group: "Wants", day: 3, notes: "Household purchase" },
+    { name: "Trader Joe's", amount: 68.42, group: "Needs", day: 1, notes: "Weekly groceries & produce — Union Square" },
+    { name: "OMNY / MTA", amount: 34, group: "Needs", day: 1, notes: "Weekly subway & bus fare cap" },
+    { name: "Whole Foods Market", amount: 52.18, group: "Needs", day: 2, notes: "Fresh produce & proteins — Williamsburg" },
+    { name: "CVS Pharmacy", amount: 19.45, group: "Needs", day: 2, notes: "Prescription copay & toiletries" },
+    { name: "Target", amount: 31.76, group: "Needs", day: 2, notes: "Paper goods & apartment essentials" },
+    { name: "Starbucks", amount: 6.85, group: "Wants", day: 3, notes: "Iced oat latte before commute" },
+    { name: "Uber", amount: 17.4, group: "Needs", day: 3, notes: "Late-evening rideshare home from SoHo" },
+    { name: "Amazon", amount: 18.28, group: "Wants", day: 3, notes: "Kitchen organizer & desk lamp bulb" },
+    { name: "Sweetgreen", amount: 17.85, group: "Wants", day: 7, notes: "Weekday work lunch — Midtown" },
+    { name: "Joe Coffee NYC", amount: 6.75, group: "Wants", day: 11, notes: "Cortado & almond croissant" },
+    { name: "Trader Joe's", amount: 64.3, group: "Needs", day: 16, notes: "Mid-month pantry & produce restock" },
+    { name: "Uber", amount: 21.6, group: "Needs", day: 21, notes: "Rainy-evening ride from Penn Station" },
   ];
   for (const row of currentSpends) {
     if (row.day >= todayDay) continue;
@@ -631,38 +755,11 @@ export function seed(): State {
     });
   }
 
-  // Biweekly income sources: recurring 2nd paycheck + recurring freelance + dated 3rd paychecks in 3-paycheck months.
-  const incomeSources: IncomeSource[] = [
-    {
-      id: "second-paycheck",
-      name: "Second biweekly paycheck",
-      amount: biweeklyPaycheck,
-      date: isoDate(y, m, secondPayday),
-      monthly: true,
-    },
-    {
-      id: "freelance-income",
-      name: "Freelance income",
-      amount: freelanceMonthly,
-      date: isoDate(y, m, Math.min(10, new Date(y, m, 0).getDate())),
-      monthly: true,
-    },
-  ];
-  for (let month = 1; month <= m; month += 1) {
-    const days = paydaysByMonth[month];
-    if (days.length >= 3 && (month < m || days[2] <= todayDay)) {
-      incomeSources.push({
-        id: `third-paycheck-${y}-${month}`,
-        name: "Third biweekly paycheck",
-        amount: biweeklyPaycheck,
-        date: isoDate(y, month, days[2]),
-        monthly: false,
-      });
-    }
-  }
-
   const priorYear = y - 1;
   const nextMonth = shiftMonth(y, m, 1);
+  const chaseDue = addCalendarDays(y, m, todayDay, 3);
+  const amexDue = addCalendarDays(y, m, todayDay, 8);
+  const completedGoalMonth = shiftMonth(y, m, -2);
 
   return {
     name: "Jessica Ramirez",
@@ -670,41 +767,50 @@ export function seed(): State {
     photo: "/demo-avatar.jpg",
     night: false,
     colorway: "blush",
-    cash: 0,
+    cash: 145,
     paycheck: biweeklyPaycheck,
     paycheckByMonth,
     currency: "USD",
     language: "en",
     paycheckDay,
-    startingBalance: 0,
+    startingBalance: 320,
     rollover: false,
     debtFocus: "interest",
     incomeSources,
     bills: [
-      { id: "rent", name: "Apartment Rent", group: "Needs", dueDay: earlyDay(1), plan: rent },
-      { id: "car-insurance", name: "GEICO — Car Insurance", group: "Needs", dueDay: earlyDay(2), plan: carInsurance },
-      { id: "electric", name: "Duke Energy — Electricity", group: "Needs", dueDay: earlyDay(2), plan: electric },
-      { id: "water", name: "Water & Utilities", group: "Needs", dueDay: earlyDay(2), plan: water },
-      { id: "internet", name: "Spectrum — Internet", group: "Needs", dueDay: earlyDay(3), plan: internet },
-      { id: "phone", name: "Verizon — Mobile Phone", group: "Needs", dueDay: earlyDay(3), plan: phone },
+      { id: "rent", name: "NYC Apartment Rent", group: "Needs", dueDay: 1, plan: rent },
+      { id: "renters-insurance", name: "Lemonade — Renters Insurance", group: "Needs", dueDay: earlyDay(2), plan: rentersInsurance },
+      { id: "internet", name: "Spectrum — Home Internet", group: "Needs", dueDay: upcomingDay(0), plan: internet },
+      { id: "con-edison", name: "Con Edison — Electric & Gas", group: "Needs", dueDay: upcomingDay(1), plan: conEdison },
+      { id: "verizon", name: "Verizon — Mobile Phone", group: "Needs", dueDay: upcomingDay(4), plan: verizon },
       { id: "groceries", name: "Groceries", group: "Needs", dueDay: variableDueDay, plan: groceries },
-      { id: "gas", name: "Gas & Transportation", group: "Needs", dueDay: variableDueDay, plan: gas },
-      { id: "personal-care", name: "Health & Personal Care", group: "Needs", dueDay: variableDueDay, plan: personalCare },
-      { id: "household", name: "Household Essentials", group: "Needs", dueDay: variableDueDay, plan: household },
-      { id: "netflix", name: "Netflix — Subscription", group: "Wants", dueDay: earlyDay(1), plan: netflix },
-      { id: "spotify", name: "Spotify — Subscription", group: "Wants", dueDay: earlyDay(2), plan: spotify },
+      { id: "transit", name: "MTA / OMNY & Transit", group: "Needs", dueDay: variableDueDay, plan: transit },
+      { id: "health-pharmacy", name: "Health & Pharmacy", group: "Needs", dueDay: variableDueDay, plan: healthPharmacy },
+      { id: "household", name: "Household & Laundry", group: "Needs", dueDay: variableDueDay, plan: household },
+      { id: "netflix", name: "Netflix", group: "Wants", dueDay: earlyDay(3), plan: netflix },
       { id: "amazon-prime", name: "Amazon Prime", group: "Wants", dueDay: earlyDay(3), plan: amazonPrime },
+      { id: "spotify", name: "Spotify", group: "Wants", dueDay: upcomingDay(7), plan: spotify },
+      { id: "nyc-gym", name: "NYC Gym Membership", group: "Wants", dueDay: upcomingDay(10), plan: nycGym },
       { id: "dining", name: "Dining & Coffee", group: "Wants", dueDay: variableDueDay, plan: dining },
-      { id: "entertainment", name: "Entertainment", group: "Wants", dueDay: variableDueDay, plan: entertainment },
-      { id: "misc", name: "Miscellaneous", group: "Wants", dueDay: variableDueDay, plan: misc },
+      { id: "entertainment", name: "City Outings & Entertainment", group: "Wants", dueDay: variableDueDay, plan: entertainment },
+      { id: "shopping", name: "Shopping & Personal", group: "Wants", dueDay: variableDueDay, plan: shopping },
       {
         id: "emergency",
-        name: "Emergency Fund",
+        name: "Emergency Fund (HYSA)",
         group: "Savings",
-        dueDay: earlyDay(1),
+        dueDay: 1,
         plan: emergencyPlan,
         fundId: "emergency-fund",
         goalId: "emergency-goal",
+      },
+      {
+        id: "moving",
+        name: "Moving & Apartment Fund",
+        group: "Savings",
+        dueDay: earlyDay(2),
+        plan: movingPlan,
+        fundId: "moving-fund",
+        goalId: "moving-goal",
       },
       {
         id: "vacation",
@@ -716,64 +822,99 @@ export function seed(): State {
         goalId: "vacation-goal",
       },
       {
-        id: "car-maintenance",
-        name: "Car Maintenance Fund",
+        id: "prof-dev",
+        name: "Professional Development",
         group: "Savings",
         dueDay: earlyDay(3),
-        plan: carMaintenancePlan,
-        fundId: "car-maintenance-fund",
-        goalId: "car-maintenance-goal",
+        plan: profDevPlan,
+        fundId: "prof-dev-fund",
+        goalId: "prof-dev-goal",
+      },
+      {
+        id: "holiday-gifts",
+        name: "Holiday & Gifts Fund",
+        group: "Savings",
+        dueDay: secondPayday,
+        plan: holidayGiftsPlan,
+        fundId: "holiday-gifts-fund",
       },
     ],
     debts: [
       {
-        id: "chase-card",
-        name: "Chase Freedom Credit Card",
-        balance: 1850,
-        original: 3200,
-        minimum: chaseMinimum,
-        apr: 24.99,
-        dueDate: isoDate(nextMonth.year, nextMonth.month, 20),
+        id: "chase-sapphire",
+        name: "Chase Sapphire Preferred",
+        balance: 2140.5,
+        original: 4200,
+        minimum: chaseMin,
+        apr: 23.99,
+        dueDate: isoDate(chaseDue.year, chaseDue.month, chaseDue.day),
       },
       {
-        id: "auto-loan",
-        name: "Auto Loan",
-        balance: 8400,
-        original: 16500,
-        minimum: autoPayment,
-        apr: 6.49,
-        dueDate: isoDate(nextMonth.year, nextMonth.month, 15),
+        id: "amex-blue",
+        name: "Amex Blue Cash Everyday",
+        balance: 1185.25,
+        original: 2600,
+        minimum: amexMin,
+        apr: 21.49,
+        dueDate: isoDate(amexDue.year, amexDue.month, amexDue.day),
+      },
+      {
+        id: "aidvantage-loan",
+        name: "Aidvantage — Federal Student Loan",
+        balance: 14620,
+        original: 24500,
+        minimum: studentLoanMin,
+        apr: 5.28,
+        dueDate: isoDate(nextMonth.year, nextMonth.month, 2),
       },
     ],
     funds: [
-      { id: "emergency-fund", name: "Emergency Fund", balance: 3250 },
-      { id: "vacation-fund", name: "Summer Vacation", balance: 975 },
-      { id: "car-maintenance-fund", name: "Car Maintenance Fund", balance: 450 },
+      { id: "emergency-fund", name: "Emergency Fund (HYSA)", balance: 6840 },
+      { id: "moving-fund", name: "Moving & Apartment Fund", balance: 2150 },
+      { id: "vacation-fund", name: "Summer Vacation", balance: 1640 },
+      { id: "prof-dev-fund", name: "Professional Development", balance: 460 },
+      { id: "holiday-gifts-fund", name: "Holiday & Gifts Fund", balance: 520 },
     ],
     goals: [
       {
         id: "emergency-goal",
-        name: "Emergency Fund",
-        target: 10000,
-        saved: 3250,
+        name: "Emergency Fund (HYSA)",
+        target: 15000,
+        saved: 6840,
         due: isoDate(y + 2, 6, 30),
-        note: "Building a three-month emergency cushion in high-yield savings.",
+        note: "3–4 months of NYC rent and living costs in high-yield savings.",
+      },
+      {
+        id: "moving-goal",
+        name: "Moving & Apartment Fund",
+        target: 4500,
+        saved: 2150,
+        due: isoDate(y + 1, 9, 1),
+        note: "Security deposit, movers, and lease renewal cushion.",
       },
       {
         id: "vacation-goal",
         name: "Summer Vacation",
-        target: 2500,
-        saved: 975,
+        target: 2800,
+        saved: 1640,
         due: isoDate(y + 1, 7, 15),
-        note: "Coastal summer trip — flights and lodging saved ahead of time.",
+        note: "Summer flights and hotel paid upfront without card debt.",
       },
       {
-        id: "car-maintenance-goal",
-        name: "Car Maintenance Fund",
+        id: "prof-dev-goal",
+        name: "Professional Development",
         target: 1200,
-        saved: 450,
-        due: isoDate(y + 1, 10, 15),
-        note: "Tires, brakes, and routine service buffer.",
+        saved: 460,
+        due: isoDate(y + 1, 11, 15),
+        note: "Product & analytics workshops and annual conference pass.",
+      },
+      {
+        id: "home-office-goal",
+        name: "Home Office Setup",
+        target: 950,
+        saved: 950,
+        due: isoDate(completedGoalMonth.year, completedGoalMonth.month, 15),
+        note: "Ergonomic desk chair and 4K monitor — funded and completed.",
       },
     ],
     payments,
@@ -785,8 +926,8 @@ export function seed(): State {
         label: `${priorYear} wrap-up`,
         year: priorYear,
         savedAt: isoDate(y, 1, 3) + "T15:00:00.000Z",
-        income: 63_500,
-        out: 48_940,
+        income: 81_060,
+        out: 65_420,
       },
     ],
     browseYear: y,
